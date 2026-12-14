@@ -1,0 +1,16 @@
+services:
+  db:
+    image: postgres:16
+    container_name: custody_db
+    environment:
+      POSTGRES_DB: custody
+      POSTGRES_USER: custody_admin
+      POSTGRES_PASSWORD: change_me_admin_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+
+volumes:
+  db_data:

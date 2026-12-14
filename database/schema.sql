@@ -1,0 +1,123 @@
+-- Digital Evidence Chain of Custody System - database schema (PostgreSQL)
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- ---------------------------------------------------------------
+-- Users and roles
+-- ---------------------------------------------------------------
+CREATE TYPE user_role AS ENUM ('ADMIN', 'INVESTIGATOR', 'ANALYST', 'AUDITOR');
+
+CREATE TABLE users (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    full_name     TEXT        NOT NULL,
+    email         TEXT        NOT NULL UNIQUE,
+    password_hash TEXT        NOT NULL,
+    role          user_role   NOT NULL,
+    is_active     BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ---------------------------------------------------------------
+-- Cases
+-- ---------------------------------------------------------------
+CREATE TYPE case_status AS ENUM ('OPEN', 'CLOSED', 'ARCHIVED');
+
+CREATE TABLE cases (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    case_number  TEXT        NOT NULL UNIQUE,       -- e.g. CASE-2026-0001
+    title        TEXT        NOT NULL,
+    description  TEXT,
+    status       case_status NOT NULL DEFAULT 'OPEN',
+    created_by   UUID        NOT NULL REFERENCES users(id),
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ---------------------------------------------------------------
+-- Evidence items
+-- ---------------------------------------------------------------
+CREATE TYPE evidence_status AS ENUM ('IN_CUSTODY', 'IN_ANALYSIS', 'RELEASED', 'DISPOSED');
+
+CREATE TABLE evidence (
+    id                 TEXT PRIMARY KEY,               -- e.g. EV-2026-0001
+    case_id            UUID        NOT NULL REFERENCES cases(id),
+    description        TEXT        NOT NULL,
+    original_filename  TEXT        NOT NULL,
+    size_bytes         BIGINT      NOT NULL,
+    sha256             CHAR(64)    NOT NULL,           -- hash of the ORIGINAL (unencrypted) file
+    md5                CHAR(32),
+    storage_path       TEXT        NOT NULL,           -- encrypted file on disk
+    collected_by       UUID        NOT NULL REFERENCES users(id),
+    collected_at       BIGINT      NOT NULL,           -- Unix time in milliseconds
+    collection_place   TEXT        NOT NULL,
+    collection_method  TEXT        NOT NULL,
+    current_holder     UUID        NOT NULL REFERENCES users(id),
+    status             evidence_status NOT NULL DEFAULT 'IN_CUSTODY'
+);
+
+-- ---------------------------------------------------------------
+-- Custody log (hash chain) - the heart of the system
+--
+-- * Each evidence item has its own chain, starting from a genesis
+--   value of 64 zeros.
+-- * details is stored as TEXT (not JSONB) because JSONB reorders keys,
+--   which would change the hash.
+-- * timestamp_ms is a BIGINT so the value hashed is exactly the value
+--   stored (no timezone / precision surprises).
+-- ---------------------------------------------------------------
+CREATE TYPE custody_action AS ENUM (
+    'COLLECTED', 'TRANSFERRED', 'ACCESSED', 'ANALYZED',
+    'EXPORTED', 'VERIFIED', 'STATUS_CHANGED'
+);
+
+CREATE TABLE custody_log (
+    id            BIGSERIAL PRIMARY KEY,
+    evidence_id   TEXT           NOT NULL REFERENCES evidence(id),
+    user_id       UUID           NOT NULL REFERENCES users(id),
+    action        custody_action NOT NULL,
+    details       TEXT           NOT NULL,
+    timestamp_ms  BIGINT         NOT NULL,
+    prev_hash     CHAR(64)       NOT NULL,
+    entry_hash    CHAR(64)       NOT NULL UNIQUE
+);
+
+CREATE INDEX idx_custody_log_evidence ON custody_log (evidence_id, id);
+
+-- Block edits and deletes on the log, even for the table owner.
+CREATE OR REPLACE FUNCTION block_log_changes() RETURNS trigger AS $$
+BEGIN
+    RAISE EXCEPTION 'custody_log is append-only: % is not allowed', TG_OP;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER custody_log_no_update
+    BEFORE UPDATE OR DELETE ON custody_log
+    FOR EACH ROW EXECUTE FUNCTION block_log_changes();
+
+-- ---------------------------------------------------------------
+-- Anchors: latest chain hash saved at a point in time
+-- (also printed on PDF reports)
+-- ---------------------------------------------------------------
+CREATE TABLE chain_anchors (
+    id            BIGSERIAL PRIMARY KEY,
+    evidence_id   TEXT     NOT NULL REFERENCES evidence(id),
+    last_log_id   BIGINT   NOT NULL,
+    entry_hash    CHAR(64) NOT NULL,
+    anchored_at   BIGINT   NOT NULL
+);
+
+-- ---------------------------------------------------------------
+-- Application database user: may read and insert, never edit/delete
+-- the log.
+-- ---------------------------------------------------------------
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'custody_app') THEN
+        CREATE ROLE custody_app LOGIN PASSWORD 'change_me_app_password';
+    END IF;
+END
+$$;
+
+GRANT SELECT, INSERT, UPDATE ON users, cases, evidence TO custody_app;
+GRANT SELECT, INSERT ON custody_log, chain_anchors TO custody_app;
+REVOKE UPDATE, DELETE, TRUNCATE ON custody_log, chain_anchors FROM custody_app;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO custody_app;
