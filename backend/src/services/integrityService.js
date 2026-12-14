@@ -59,18 +59,52 @@ export async function verifyEvidenceIntegrity({
   const overallValid = fileCheck.intact && chainCheck.valid && genesisHashMatch;
 
   const issues = [];
+  const humanIssues = [];
+  const errorCodes = [];
+
   if (!fileCheck.intact) {
-    issues.push(`FILE_${fileCheck.status}${fileCheck.reason ? ` (${fileCheck.reason})` : ""}`);
+    if (fileCheck.status === "MISSING_FILE") {
+      issues.push("ERR_FILE_MISSING");
+      errorCodes.push("ERR_FILE_MISSING");
+      humanIssues.push("Vault file missing");
+    } else if (fileCheck.status === "READ_ERROR") {
+      issues.push("ERR_FILE_UNREADABLE");
+      errorCodes.push("ERR_FILE_UNREADABLE");
+      humanIssues.push("Vault file unreadable");
+    } else if (fileCheck.reason === "GCM_AUTH_TAG_FAILED") {
+      issues.push("ERR_GCM_AUTH_FAILED");
+      errorCodes.push("ERR_GCM_AUTH_FAILED");
+      humanIssues.push("Encrypted vault tampered (GCM auth failed)");
+    } else if (fileCheck.reason === "CIPHERTEXT_HASH_MISMATCH") {
+      issues.push("ERR_CIPHERTEXT_MISMATCH");
+      errorCodes.push("ERR_CIPHERTEXT_MISMATCH");
+      humanIssues.push("Encrypted vault hash mismatch");
+    } else {
+      issues.push(`ERR_FILE_TAMPERED${fileCheck.reason ? ` (${fileCheck.reason})` : ""}`);
+      errorCodes.push("ERR_FILE_TAMPERED");
+      humanIssues.push("Vault file integrity mismatch");
+    }
   }
+
   if (!chainCheck.valid) {
-    issues.push(
-      `CHAIN_${chainCheck.reason}${
-        chainCheck.brokenAt ? ` at log #${chainCheck.brokenAt}` : ""
-      }`
-    );
+    const loc = chainCheck.brokenAt ? ` at entry #${chainCheck.brokenAt}` : "";
+    issues.push(`CHAIN_${chainCheck.reason}${loc}`);
+    errorCodes.push(`ERR_CHAIN_${chainCheck.reason}`);
+    if (chainCheck.reason === "ENTRY_MODIFIED") {
+      humanIssues.push(`Custody log modified${loc}`);
+    } else if (chainCheck.reason === "LINK_BROKEN") {
+      humanIssues.push(`Custody chain link broken${loc}`);
+    } else if (chainCheck.reason === "ANCHOR_MISMATCH") {
+      humanIssues.push("Chain anchor mismatch");
+    } else {
+      humanIssues.push(`Custody chain invalid${loc}`);
+    }
   }
+
   if (!genesisHashMatch) {
     issues.push("EVIDENCE_RECORD_SHA256_ALTERED_VS_GENESIS_LOG");
+    errorCodes.push("ERR_GENESIS_HASH_MISMATCH");
+    humanIssues.push("Stored SHA-256 differs from genesis record");
   }
 
   return {
@@ -79,6 +113,10 @@ export async function verifyEvidenceIntegrity({
     overallValid,
     status: overallValid ? "INTACT" : "TAMPERED",
     summary: overallValid ? "All cryptographic layers verified intact" : issues.join("; "),
+    humanSummary: overallValid
+      ? "All cryptographic layers verified intact"
+      : humanIssues.join("; "),
+    errorCodes,
     layers: {
       file: fileCheck,
       chain: {

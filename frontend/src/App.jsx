@@ -22,6 +22,8 @@ import { EvidenceIntakeModal } from "./components/EvidenceIntakeModal.jsx";
 import { EvidenceDossierModal } from "./components/EvidenceDossierModal.jsx";
 import { UsersView } from "./components/UsersView.jsx";
 
+const DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== "false";
+
 export function App() {
   const [lang, setLang] = useState("en");
   const t = translations[lang];
@@ -194,7 +196,8 @@ export function App() {
   const pendingIncomingCount = handovers.filter(
     (h) => h.status === "PENDING" && h.toUserId === user.id
   ).length;
-  const canUseAttackLab = user.role === "ADMIN" || user.role === "INVESTIGATOR";
+  const canUseAttackLab =
+    DEMO_MODE && (user.role === "ADMIN" || user.role === "INVESTIGATOR");
 
   return (
     <div className="app-layout">
@@ -256,17 +259,6 @@ export function App() {
             </span>
           </button>
 
-          {canUseAttackLab && (
-            <button
-              className={`nav-btn ${tab === "attacklab" ? "active" : ""}`}
-              onClick={() => setTab("attacklab")}
-            >
-              <span className="nav-btn-left">
-                <ShieldAlert size={15} /> {t.navAttackLab}
-              </span>
-            </button>
-          )}
-
           {user.role === "ADMIN" && (
             <button
               className={`nav-btn ${tab === "users" ? "active" : ""}`}
@@ -276,6 +268,20 @@ export function App() {
                 <Users size={15} /> {t.navUsers}
               </span>
             </button>
+          )}
+
+          {canUseAttackLab && (
+            <>
+              <div className="nav-section-divider">SANDBOX / DEMO</div>
+              <button
+                className={`nav-btn ${tab === "attacklab" ? "active" : ""}`}
+                onClick={() => setTab("attacklab")}
+              >
+                <span className="nav-btn-left">
+                  <ShieldAlert size={15} /> {t.navAttackLab}
+                </span>
+              </button>
+            </>
           )}
         </nav>
 
@@ -330,7 +336,6 @@ export function App() {
               onInspectEvidence={(id) => setActiveEvidenceId(id)}
               onOpenIntake={() => setIntakeCaseId("")}
               onGoToHandovers={() => setTab("handovers")}
-              onGoToAttackLab={() => setTab("attacklab")}
             />
           )}
 

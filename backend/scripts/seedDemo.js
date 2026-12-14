@@ -119,7 +119,43 @@ try {
       hmacKey: config.chainHmacKey,
     });
 
-    console.log(`Seeded case ${demoCase.caseNumber} and evidence ${evId}`);
+    const evId2 = await evidenceRepo.nextId();
+    const relPath2 = `${evId2}.enc`;
+    const destPath2 = path.resolve(config.storageDir, relPath2);
+    const sampleData2 = Buffer.from(
+      "WHATSAPP_CRYPT14_ARCHIVE::ACCOUNT=+237677001924::EXTRACTED_UTC=2026-12-14::CHAT_RECORDS=418\n"
+    );
+    const sealed2 = await sealEvidenceStream(
+      Readable.from(sampleData2),
+      destPath2,
+      config.fileEncryptionKey
+    );
+
+    await evidenceRepo.createWithInitialLog({
+      evidence: {
+        id: evId2,
+        caseId: demoCase.id,
+        description: "Encrypted WhatsApp message store backup extracted from suspect SD card",
+        originalFilename: "whatsapp_db_backup.crypt14",
+        mimeType: "application/octet-stream",
+        sizeBytes: sealed2.sizeBytes,
+        sha256: sealed2.sha256,
+        md5: sealed2.md5,
+        encryptedSha256: sealed2.encryptedSha256,
+        encryptionIv: sealed2.encryptionIv,
+        encryptionTag: sealed2.encryptionTag,
+        storagePath: relPath2,
+        deviceInfo: "SanDisk Ultra 64GB microSD | S/N SD-2026-CM841",
+        acquisitionNotes: "Write-blocked forensic card reader; verified SHA-256 on intake",
+        collectedBy: byRole.INVESTIGATOR.id,
+        collectedAt: Date.now() - 900_000,
+        collectionPlace: "Molyko Cyber Unit, Buea",
+        collectionMethod: "ISO/IEC 27037 Bitstream Image Extraction",
+      },
+      hmacKey: config.chainHmacKey,
+    });
+
+    console.log(`Seeded case ${demoCase.caseNumber} and exhibits ${evId}, ${evId2}`);
   }
 
   console.log(`\nDemo accounts ready (password for all: ${DEMO_PASSWORD})`);

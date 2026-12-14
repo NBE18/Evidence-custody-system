@@ -1,5 +1,60 @@
-import { useState } from "react";
-import { RefreshCw, Plus, Copy, Check, ShieldAlert, ArrowRightLeft } from "lucide-react";
+import { useMemo, useState } from "react";
+import { RefreshCw, Plus, Copy, Check, ArrowRightLeft, Search } from "lucide-react";
+
+function formatShortTimestamp(ms) {
+  if (!ms) return "—";
+  const d = new Date(Number(ms));
+  return d.toLocaleString([], {
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+/**
+ * Formats raw or legacy error strings into clear forensic phrasing + standardized error code
+ * so even an older cached backend response never shows raw tokens like FILE_MISSING_FILE.
+ */
+function resolveForensicIssue(item) {
+  if (item.humanSummary) {
+    return {
+      text: item.humanSummary,
+      code: item.errorCodes?.join(", ") || item.summary,
+    };
+  }
+
+  const raw = String(item.summary || "");
+  if (raw.includes("MISSING_FILE") || raw.includes("ERR_FILE_MISSING")) {
+    return { text: "Vault file missing", code: "ERR_FILE_MISSING" };
+  }
+  if (raw.includes("GCM_AUTH_TAG_FAILED")) {
+    return { text: "Encrypted vault tampered (GCM auth failed)", code: "ERR_GCM_AUTH_FAILED" };
+  }
+  if (raw.includes("CIPHERTEXT_HASH_MISMATCH")) {
+    return { text: "Encrypted vault hash mismatch", code: "ERR_CIPHERTEXT_MISMATCH" };
+  }
+  if (raw.includes("CHAIN_ENTRY_MODIFIED")) {
+    return {
+      text: `Custody log modified${item.brokenAt ? ` at entry #${item.brokenAt}` : ""}`,
+      code: "ERR_CHAIN_ENTRY_MODIFIED",
+    };
+  }
+  if (raw.includes("CHAIN_LINK_BROKEN")) {
+    return {
+      text: `Custody chain link broken${item.brokenAt ? ` at entry #${item.brokenAt}` : ""}`,
+      code: "ERR_CHAIN_LINK_BROKEN",
+    };
+  }
+  if (raw.includes("EVIDENCE_RECORD_SHA256_ALTERED")) {
+    return {
+      text: "Stored SHA-256 differs from genesis record",
+      code: "ERR_GENESIS_HASH_MISMATCH",
+    };
+  }
+  return { text: raw || "Verification failed", code: raw || "ERR_VERIFICATION_FAILED" };
+}
 
 export function AuditView({
   t,
@@ -11,9 +66,10 @@ export function AuditView({
   onInspectEvidence,
   onOpenIntake,
   onGoToHandovers,
-  onGoToAttackLab,
 }) {
   const [copiedMerkle, setCopiedMerkle] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("ALL"); // "ALL" | "INTACT" | "TAMPERED"
 
   const totals = overview?.totals || {
     openCases: 0,
@@ -27,6 +83,26 @@ export function AuditView({
   const canIntake = user.role === "ADMIN" || user.role === "INVESTIGATOR";
   const healthy = overview ? overview.systemHealthy : true;
 
+  const tamperedIds = useMemo(
+    () => items.filter((i) => !i.overallValid).map((i) => i.evidenceId),
+    [items]
+  );
+
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return items.filter((item) => {
+      if (statusFilter === "INTACT" && !item.overallValid) return false;
+      if (statusFilter === "TAMPERED" && item.overallValid) return false;
+      if (!q) return true;
+      return (
+        item.evidenceId.toLowerCase().includes(q) ||
+        String(item.caseNumber || "").toLowerCase().includes(q) ||
+        String(item.originalFilename || "").toLowerCase().includes(q) ||
+        String(item.currentHolderName || "").toLowerCase().includes(q)
+      );
+    });
+  }, [items, searchQuery, statusFilter]);
+
   function copyMerkle() {
     if (!overview?.merkleRoot) return;
     navigator.clipboard?.writeText(overview.merkleRoot);
@@ -34,13 +110,29 @@ export function AuditView({
     setTimeout(() => setCopiedMerkle(false), 1500);
   }
 
+  function toggleMetricFilter(target) {
+    setStatusFilter((prev) => (prev === target ? "ALL" : target));
+  }
+
+  const lastVerifiedLabel = formatShortTimestamp(overview?.auditedAt);
+  const failedPreview =
+    tamperedIds.length <= 3
+      ? tamperedIds.join(", ")
+      : `${tamperedIds.slice(0, 3).join(", ")} +${tamperedIds.length - 3} more`;
+
+  const breachBannerText =
+    totals.tamperedItems === 1
+      ? `Integrity failure detected — 1 of ${totals.evidenceItems} exhibits failed verification (${failedPreview}) and is quarantined from raw export.`
+      : `Integrity failure detected — ${totals.tamperedItems} of ${totals.evidenceItems} exhibits failed verification (${failedPreview}) and are quarantined from raw export.`;
+
   return (
     <div>
       {pendingIncomingCount > 0 && (
         <div className="status-strip warn">
           <span>
             <ArrowRightLeft size={14} style={{ verticalAlign: "-2px", marginRight: 6 }} />
-            {pendingIncomingCount} incoming dual-party custody handover(s) awaiting your countersignature.
+            {pendingIncomingCount} incoming dual-party custody handover(s) awaiting your
+            countersignature.
           </span>
           <button className="btn btn-primary btn-sm" onClick={onGoToHandovers}>
             Review handovers
@@ -50,7 +142,12 @@ export function AuditView({
 
       {overview && (
         <div className={`status-strip ${healthy ? "ok" : "breach"}`}>
-          <span>{healthy ? t.systemHealthyBanner : t.systemTamperedBanner}</span>
+          <div>
+            <div>{healthy ? t.systemHealthyBanner : breachBannerText}</div>
+            <div className="mono" style={{ fontSize: 11, opacity: 0.85, marginTop: 3 }}>
+              Last verified: {lastVerifiedLabel}
+            </div>
+          </div>
           <button className="btn btn-secondary btn-sm" onClick={onRunAudit} disabled={loading}>
             <RefreshCw size={13} />
             {loading ? t.auditing : t.runFullAudit}
@@ -58,7 +155,7 @@ export function AuditView({
         </div>
       )}
 
-      {/* Horizontal Swiss Metric Strip */}
+      {/* Horizontal Swiss Metric Strip (Intact & Tampered cells act as filter toggles) */}
       <div className="metric-strip">
         <div className="metric-cell">
           <label>{t.kpiCases}</label>
@@ -70,24 +167,56 @@ export function AuditView({
           <label>{t.kpiEvidence}</label>
           <strong>{totals.evidenceItems}</strong>
         </div>
-        <div className="metric-cell ok">
+        <button
+          type="button"
+          className={`metric-cell metric-btn ok ${
+            statusFilter === "INTACT" ? "filter-active" : ""
+          }`}
+          aria-pressed={statusFilter === "INTACT"}
+          title="Filter ledger to intact exhibits"
+          onClick={() => toggleMetricFilter("INTACT")}
+        >
           <label>{t.kpiIntact}</label>
           <strong>{totals.intactItems}</strong>
-        </div>
-        <div className={`metric-cell ${totals.tamperedItems > 0 ? "breach" : ""}`}>
+        </button>
+        <button
+          type="button"
+          className={`metric-cell metric-btn ${totals.tamperedItems > 0 ? "breach" : ""} ${
+            statusFilter === "TAMPERED" ? "filter-active" : ""
+          }`}
+          aria-pressed={statusFilter === "TAMPERED"}
+          title="Filter ledger to tampered exhibits"
+          onClick={() => toggleMetricFilter("TAMPERED")}
+        >
           <label>{t.kpiTampered}</label>
           <strong>{totals.tamperedItems}</strong>
-        </div>
+        </button>
         <div className="metric-cell">
           <label>{t.kpiLogs}</label>
           <strong>{totals.custodyLogEntries}</strong>
         </div>
       </div>
 
-      {/* Global Merkle Root Hairline Bar */}
+      {/* Global Merkle Root Card with Anchor Status Badge & Last Verified Timestamp */}
       <div className="merkle-bar">
-        <div>
-          <div className="merkle-bar-label">Global Forensic Merkle Root (SHA-256)</div>
+        <div style={{ flex: 1, minWidth: 260 }}>
+          <div className="merkle-bar-head-row">
+            <span className="merkle-bar-label">Global Forensic Merkle Root (SHA-256)</span>
+            {healthy ? (
+              <span className="tag tag-ok">
+                Anchored · {totals.evidenceItems} exhibit
+                {totals.evidenceItems === 1 ? "" : "s"} verified
+              </span>
+            ) : (
+              <span className="tag tag-breach">
+                Anchored · {totals.tamperedItems} exhibit
+                {totals.tamperedItems === 1 ? "" : "s"} quarantined
+              </span>
+            )}
+            <span className="mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+              Last verified: {lastVerifiedLabel}
+            </span>
+          </div>
           <div className="merkle-bar-hash">{overview?.merkleRoot || "0".repeat(64)}</div>
         </div>
         <button className="btn btn-secondary btn-sm" onClick={copyMerkle}>
@@ -96,23 +225,54 @@ export function AuditView({
         </button>
       </div>
 
-      {/* Vault Integrity Table */}
+      {/* Exhibit Integrity Ledger */}
       <div className="panel">
         <div className="panel-header">
           <h2>Exhibit Integrity Ledger</h2>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            {canIntake && (
-              <>
-                <button className="btn btn-primary btn-sm" onClick={() => onOpenIntake()}>
-                  <Plus size={13} /> {t.sealEvidenceBtn}
-                </button>
-                <button className="btn btn-secondary btn-sm" onClick={onGoToAttackLab}>
-                  <ShieldAlert size={13} /> Tamper simulation
-                </button>
-              </>
-            )}
-            <button className="btn btn-secondary btn-sm" onClick={onRunAudit} disabled={loading}>
-              <RefreshCw size={13} /> {loading ? t.auditing : t.runFullAudit}
+          {canIntake && (
+            <button className="btn btn-primary btn-sm" onClick={() => onOpenIntake()}>
+              <Plus size={13} /> {t.sealEvidenceBtn}
+            </button>
+          )}
+        </div>
+
+        {/* Compact Search & Status Filter Sub-Bar */}
+        <div className="ledger-filter-bar">
+          <div className="search-input-wrap">
+            <Search size={14} className="search-icon" aria-hidden="true" />
+            <input
+              type="search"
+              className="search-input-compact"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter by Exhibit ID, Case, File, or Custodian..."
+              aria-label="Filter exhibits"
+            />
+          </div>
+
+          <div className="filter-tabs" role="tablist" aria-label="Integrity status filter">
+            <button
+              type="button"
+              className={`btn btn-sm ${statusFilter === "ALL" ? "btn-primary" : "btn-secondary"}`}
+              onClick={() => setStatusFilter("ALL")}
+            >
+              {t.filterAll} ({items.length})
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${statusFilter === "INTACT" ? "btn-primary" : "btn-secondary"}`}
+              onClick={() => setStatusFilter("INTACT")}
+            >
+              {t.intactBadge} ({totals.intactItems})
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${
+                statusFilter === "TAMPERED" ? "btn-danger" : "btn-secondary"
+              }`}
+              onClick={() => setStatusFilter("TAMPERED")}
+            >
+              {t.tamperedBadge} ({totals.tamperedItems})
             </button>
           </div>
         </div>
@@ -125,50 +285,75 @@ export function AuditView({
                 <th>Case</th>
                 <th>Original File</th>
                 <th>Custodian</th>
-                <th>Entries</th>
+                <th className="col-center">Entries</th>
+                <th>Last Verified</th>
                 <th>Verification</th>
                 <th>Action</th>
               </tr>
             </thead>
             <tbody>
-              {items.length === 0 ? (
+              {filteredItems.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: "center", padding: 32, color: "var(--ink-muted)" }}>
-                    {t.noEvidenceYet}
+                  <td
+                    colSpan={8}
+                    style={{ textAlign: "center", padding: 32, color: "var(--ink-muted)" }}
+                  >
+                    {items.length === 0
+                      ? t.noEvidenceYet
+                      : "No exhibits match the current filter."}
                   </td>
                 </tr>
               ) : (
-                items.map((item) => (
-                  <tr key={item.evidenceId}>
-                    <td className="mono" style={{ fontWeight: 600 }}>
-                      {item.evidenceId}
-                    </td>
-                    <td className="mono">{item.caseNumber}</td>
-                    <td>{item.originalFilename}</td>
-                    <td>{item.currentHolderName}</td>
-                    <td className="mono">{item.totalEntries}</td>
-                    <td>
-                      {item.overallValid ? (
-                        <span className="tag tag-ok">{t.intactBadge}</span>
-                      ) : (
-                        <div>
-                          <span className="tag tag-breach">{t.tamperedBadge}</span>
-                          <div style={{ fontSize: 11.5, color: "var(--status-breach)", marginTop: 3 }}>
-                            {item.summary}
+                filteredItems.map((item) => {
+                  const issue = item.overallValid ? null : resolveForensicIssue(item);
+                  return (
+                    <tr
+                      key={item.evidenceId}
+                      className={!item.overallValid ? "row-tampered" : ""}
+                    >
+                      <td className="mono" style={{ fontWeight: 600 }}>
+                        {item.evidenceId}
+                      </td>
+                      <td className="mono">{item.caseNumber}</td>
+                      <td>{item.originalFilename}</td>
+                      <td>{item.currentHolderName}</td>
+                      <td className="mono col-center">{item.totalEntries}</td>
+                      <td className="mono" style={{ color: "var(--ink-muted)" }}>
+                        {formatShortTimestamp(item.verifiedAt || overview?.auditedAt)}
+                      </td>
+                      <td>
+                        {item.overallValid ? (
+                          <span className="tag tag-ok">{t.intactBadge}</span>
+                        ) : (
+                          <div>
+                            <span className="tag tag-breach" title={issue.code}>
+                              {t.tamperedBadge}
+                            </span>
+                            <div
+                              title={`Error code: ${issue.code}`}
+                              style={{
+                                fontSize: 12,
+                                color: "var(--status-breach)",
+                                marginTop: 3,
+                                cursor: "help",
+                              }}
+                            >
+                              {issue.text}
+                            </div>
                           </div>
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      <button
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => onInspectEvidence(item.evidenceId)}
-                      >
-                        {t.inspectDossier}
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                        )}
+                      </td>
+                      <td>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => onInspectEvidence(item.evidenceId)}
+                        >
+                          {t.inspectDossier}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

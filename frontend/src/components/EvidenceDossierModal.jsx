@@ -394,11 +394,11 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                   className={`status-strip ${verification?.overallValid ? "ok" : "breach"}`}
                   style={{ marginBottom: 0 }}
                 >
-                  <span>
+                  <span title={verification?.errorCodes?.join(", ") || ""}>
                     <strong>
                       {verification?.overallValid ? t.intactBadge : t.tamperedBadge}
                     </strong>{" "}
-                    — {verification?.summary || "Checking..."}
+                    — {verification?.humanSummary || verification?.summary || "Checking..."}
                   </span>
                   <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                     <label
