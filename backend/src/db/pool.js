@@ -79,6 +79,13 @@ export async function createEmbeddedPostgres(dataDir = undefined) {
         ) THEN
           ALTER TYPE custody_action ADD VALUE 'ANALYSIS_EXECUTED';
         END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_enum e
+          JOIN pg_type t ON t.oid = e.enumtypid
+          WHERE t.typname = 'custody_action' AND e.enumlabel = 'IMAGE_FORENSICS_EXECUTED'
+        ) THEN
+          ALTER TYPE custody_action ADD VALUE 'IMAGE_FORENSICS_EXECUTED';
+        END IF;
       END $$;
       ALTER TABLE cases ADD COLUMN IF NOT EXISTS cited_articles JSONB NOT NULL DEFAULT '[]'::jsonb;
     `);

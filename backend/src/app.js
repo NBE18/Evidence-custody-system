@@ -14,6 +14,7 @@ import { publicRoutes } from "./routes/public.js";
 import { handoverRoutes } from "./routes/handovers.js";
 import { simulationRoutes } from "./routes/simulation.js";
 import { analysisRoutes } from "./routes/analysis.js";
+import { forensicsRoutes } from "./routes/forensics.js";
 
 /**
  * Builds the Express app. Repositories are passed in, so tests can use
@@ -107,6 +108,16 @@ export function createApp({
     app.use(
       "/api/analysis",
       analysisRoutes({
+        evidenceRepo,
+        storageDir,
+        fileEncryptionKey,
+        chainHmacKey,
+        authenticate: auth,
+      })
+    );
+    app.use(
+      "/api/forensics",
+      forensicsRoutes({
         evidenceRepo,
         storageDir,
         fileEncryptionKey,

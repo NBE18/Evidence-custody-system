@@ -9,12 +9,14 @@ RUN npm run build
 FROM node:22-bookworm-slim
 WORKDIR /app/backend
 
-# Optional open-source forensic log analysis engines (YARA, TShark, Python for Zircolite/Plaso, Chainsaw)
-# Build with `--build-arg INSTALL_FORENSIC_TOOLS=true` to bake native forensic binaries into the container.
+# Open-source forensic toolchain:
+# - Image Forensics: libimage-exiftool-perl (exiftool), python3-pil (Pillow), python3-numpy (+ Node sharp/exifr built-in)
+# - Log Analysis: yara, tshark, zircolite, chainsaw
+# Build with `--build-arg INSTALL_FORENSIC_TOOLS=true` to bake all native CLI binaries into the container.
 ARG INSTALL_FORENSIC_TOOLS=false
 RUN if [ "$INSTALL_FORENSIC_TOOLS" = "true" ]; then \
       apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        ca-certificates curl unzip yara tshark python3 python3-pip \
+        ca-certificates curl tar libimage-exiftool-perl yara tshark python3 python3-pip python3-pil python3-numpy \
       && pip3 install --no-cache-dir --break-system-packages zircolite \
       && curl -fsSL https://github.com/WithSecureLabs/chainsaw/releases/latest/download/chainsaw_x86_64-unknown-linux-gnu.tar.gz \
          | tar -xz -C /usr/local/bin --strip-components=1 chainsaw/chainsaw \

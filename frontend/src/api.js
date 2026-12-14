@@ -175,6 +175,17 @@ export const api = {
   sealAnalysisReport: (payload) =>
     request("/api/analysis/seal", { method: "POST", body: payload }),
 
+  // Isolated Image Forensics Lab (ExifTool, ELA, Binary/Trailer)
+  listImageForensicsTools: () => request("/api/forensics/tools"),
+  runExifTool: (evidenceId) =>
+    request("/api/forensics/exiftool", { method: "POST", body: { evidenceId } }),
+  runEla: (payload) =>
+    request("/api/forensics/ela", { method: "POST", body: payload }),
+  runTrailerCheck: (evidenceId) =>
+    request("/api/forensics/trailer-check", { method: "POST", body: { evidenceId } }),
+  sealImageForensics: (payload) =>
+    request("/api/forensics/seal", { method: "POST", body: payload }),
+
   // Officers & Roles
   listCustodians: () => request("/api/users/custodians"),
   listUsers: () => request("/api/users"),

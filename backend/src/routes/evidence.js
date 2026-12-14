@@ -435,6 +435,22 @@ export function evidenceRoutes({
         proofPath: tree.getProof(leafIndex),
       },
       latestAnchor,
+      verifiedImageForensics: logs
+        .filter((l) => l.action === "IMAGE_FORENSICS_EXECUTED")
+        .map((l) => {
+          let parsed = {};
+          try {
+            parsed = JSON.parse(l.details);
+          } catch {
+            // ignore
+          }
+          return {
+            custodyLogId: l.id,
+            timestampMs: l.timestampMs,
+            entryHash: l.entryHash,
+            ...parsed,
+          };
+        }),
       custodyChain: logs,
     };
 

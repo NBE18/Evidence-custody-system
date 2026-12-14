@@ -122,6 +122,24 @@ export function publicRoutes({
         summary: integrity.summary,
         layers: integrity.layers,
       },
+      verifiedImageForensics: logs
+        .filter((l) => l.action === "IMAGE_FORENSICS_EXECUTED")
+        .map((l) => {
+          let parsed = {};
+          try {
+            parsed = JSON.parse(l.details);
+          } catch {
+            // ignore
+          }
+          return {
+            custodyLogId: l.id,
+            timestampMs: l.timestampMs,
+            toolName: parsed.toolName,
+            toolVersion: parsed.toolVersion,
+            outputSha256: parsed.outputSha256,
+            parameters: parsed.parameters,
+          };
+        }),
       merkle: {
         globalRoot: tree.root,
         leafIndex: leafIdx,
