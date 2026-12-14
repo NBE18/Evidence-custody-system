@@ -8,6 +8,7 @@ import {
   ArrowRightLeft,
   ShieldAlert,
   Scale,
+  Terminal,
 } from "lucide-react";
 import { api, getSavedToken, saveToken } from "./api.js";
 import { translations } from "./i18n.js";
@@ -15,6 +16,7 @@ import { LoginView } from "./components/LoginView.jsx";
 import { AuditView } from "./components/AuditView.jsx";
 import { CasesView } from "./components/CasesView.jsx";
 import { EvidenceView } from "./components/EvidenceView.jsx";
+import { LogAnalysisView } from "./components/LogAnalysisView.jsx";
 import { HandoversView } from "./components/HandoversView.jsx";
 import { AttackLabView } from "./components/AttackLabView.jsx";
 import { CourtroomVerifierView } from "./components/CourtroomVerifierView.jsx";
@@ -43,6 +45,7 @@ export function App() {
 
   const [intakeCaseId, setIntakeCaseId] = useState(null);
   const [activeEvidenceId, setActiveEvidenceId] = useState(null);
+  const [analysisTargetId, setAnalysisTargetId] = useState("");
   const [globalError, setGlobalError] = useState("");
 
   const refreshWorkspace = useCallback(
@@ -239,6 +242,15 @@ export function App() {
           </button>
 
           <button
+            className={`nav-btn ${tab === "analysis" ? "active" : ""}`}
+            onClick={() => setTab("analysis")}
+          >
+            <span className="nav-btn-left">
+              <Terminal size={15} /> {t.navLogAnalysis}
+            </span>
+          </button>
+
+          <button
             className={`nav-btn ${tab === "handovers" ? "active" : ""}`}
             onClick={() => setTab("handovers")}
           >
@@ -370,6 +382,16 @@ export function App() {
             />
           )}
 
+          {tab === "analysis" && (
+            <LogAnalysisView
+              user={user}
+              overview={overview}
+              evidenceList={evidenceList}
+              initialEvidenceId={analysisTargetId}
+              onMutated={() => refreshWorkspace(user)}
+            />
+          )}
+
           {tab === "handovers" && (
             <HandoversView
               user={user}
@@ -417,6 +439,11 @@ export function App() {
           evidenceId={activeEvidenceId}
           onClose={() => setActiveEvidenceId(null)}
           onMutated={() => refreshWorkspace(user)}
+          onOpenLogAnalysis={(evId) => {
+            setActiveEvidenceId(null);
+            setAnalysisTargetId(evId);
+            setTab("analysis");
+          }}
         />
       )}
     </div>

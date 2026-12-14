@@ -76,7 +76,7 @@ CREATE TABLE evidence (
 -- ---------------------------------------------------------------
 CREATE TYPE custody_action AS ENUM (
     'COLLECTED', 'TRANSFERRED', 'ACCESSED', 'ANALYZED',
-    'EXPORTED', 'VERIFIED', 'STATUS_CHANGED'
+    'EXPORTED', 'VERIFIED', 'STATUS_CHANGED', 'ANALYSIS_EXECUTED'
 );
 
 CREATE TABLE custody_log (

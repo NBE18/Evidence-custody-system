@@ -163,6 +163,16 @@ export const api = {
       method: "POST",
     }),
 
+  // Isolated Forensic Log Analysis Lab
+  listAnalysisTools: () => request("/api/analysis/tools"),
+  runLogAnalysis: (evidenceId, toolId) =>
+    request("/api/analysis/run", {
+      method: "POST",
+      body: { evidenceId, toolId },
+    }),
+  sealAnalysisReport: (payload) =>
+    request("/api/analysis/seal", { method: "POST", body: payload }),
+
   // Officers & Roles
   listCustodians: () => request("/api/users/custodians"),
   listUsers: () => request("/api/users"),

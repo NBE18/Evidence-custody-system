@@ -68,6 +68,19 @@ export async function createEmbeddedPostgres(dataDir = undefined) {
         GRANT SELECT, INSERT, UPDATE ON custody_handovers TO custody_app;
       `);
     }
+
+    // Ensure ANALYSIS_EXECUTED exists in custody_action enum for existing local vaults
+    await db.exec(`
+      DO $$ BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_enum e
+          JOIN pg_type t ON t.oid = e.enumtypid
+          WHERE t.typname = 'custody_action' AND e.enumlabel = 'ANALYSIS_EXECUTED'
+        ) THEN
+          ALTER TYPE custody_action ADD VALUE 'ANALYSIS_EXECUTED';
+        END IF;
+      END $$;
+    `);
   }
 
   // Serialize pooled transactions via a simple promise mutex so BEGIN/COMMIT

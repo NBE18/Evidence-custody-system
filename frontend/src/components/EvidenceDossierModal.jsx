@@ -9,6 +9,7 @@ import {
   FileCode2,
   ArrowRight,
   Unlink,
+  Terminal,
 } from "lucide-react";
 import { api } from "../api.js";
 
@@ -34,7 +35,14 @@ function prettyDetails(raw) {
   }
 }
 
-export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }) {
+export function EvidenceDossierModal({
+  t,
+  user,
+  evidenceId,
+  onClose,
+  onMutated,
+  onOpenLogAnalysis,
+}) {
   const [dossier, setDossier] = useState(null);
   const [verification, setVerification] = useState(null);
   const [verifying, setVerifying] = useState(false);
@@ -250,6 +258,22 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                     onClick={handleDownloadOriginal}
                   >
                     <Download size={13} /> {t.downloadFileBtn}
+                  </button>
+                )}
+                {onOpenLogAnalysis && (
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    disabled={!verification?.overallValid || user.role === "AUDITOR"}
+                    title={
+                      !verification?.overallValid
+                        ? "Blocked — exhibit is tampered or quarantined; forensic log analysis cannot run"
+                        : user.role === "AUDITOR"
+                        ? "Read-only Auditors cannot execute forensic log scans"
+                        : "Open this exhibit in the isolated Forensic Log Analysis Lab"
+                    }
+                    onClick={() => onOpenLogAnalysis(ev.id)}
+                  >
+                    <Terminal size={13} /> {t.analyzeLogsBtn}
                   </button>
                 )}
                 {isCustodianOrAdmin && (
