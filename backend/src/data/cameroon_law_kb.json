@@ -1,0 +1,640 @@
+[
+  {
+    "id": "L2010_012_S73",
+    "category_en": "Electronic Fraud & Mobile Money Scam",
+    "category_fr": "Fraude Électronique & Escroquerie Mobile Money",
+    "law_name": "Law No. 2010/012 of 21 December 2010 (Cybersecurity and Cybercriminality)",
+    "short_citation": "Law 2010/012 §73",
+    "article_number": "Section 73",
+    "offense_title": {
+      "en": "Electronic Fraud, Phishing & Unlawful Financial Manipulation",
+      "fr": "Fraude électronique, hameçonnage et manipulation financière illicite"
+    },
+    "legal_definition": {
+      "en": "Using deceptive electronic communications, fake payment portals, SIM-swap tactics, or unauthorized input/modification of electronic data to obtain money or financial advantage from another person or institution.",
+      "fr": "Fait d'utiliser des communications électroniques trompeuses, de faux portails, un détournement de carte SIM ou une manipulation frauduleuse de données électroniques afin d'obtenir indûment des fonds ou un avantage financier."
+    },
+    "constitutive_elements": {
+      "en": [
+        "Fraudulent use of an electronic communication network, payment platform, or information system",
+        "Deceptive maneuver (phishing link, spoofed SMS, unauthorized OTP capture, or forged transaction data)",
+        "Intentional act aimed at obtaining unlawful financial gain or causing financial loss to a victim",
+        "Verifiable causal link between the electronic manipulation and the financial prejudice"
+      ],
+      "fr": [
+        "Utilisation frauduleuse d'un réseau de communications électroniques, d'une plateforme de paiement ou d'un système d'information",
+        "Manœuvre trompeuse (lien d'hameçonnage, SMS usurpé, interception de code OTP ou falsification de données)",
+        "Intention délibérée d'obtenir un gain financier indu ou de causer un préjudice pécuniaire",
+        "Lien de causalité établi entre la manipulation électronique et la perte financière"
+      ]
+    },
+    "statutory_penalties": {
+      "imprisonment_en": "5 to 10 years imprisonment",
+      "imprisonment_fr": "5 à 10 ans d'emprisonnement",
+      "fine_fcfa": "5,000,000 to 10,000,000 FCFA"
+    },
+    "forensic_requirements": {
+      "en": [
+        "Preserve full phishing URLs, SMS/WhatsApp headers, and victim device dumps under ISO/IEC 27037 with immediate SHA-256 hashing",
+        "Issue a judicial requisition to telecom/Mobile Money operators (MTN MoMo, Orange Money) for transaction ledgers, KYC dossiers, and SIM-swap logs",
+        "Coordinate technical attribution with ANTIC (CIRT) for IP/domain WHOIS and hosting logs"
+      ],
+      "fr": [
+        "Préserver les URL d'hameçonnage, en-têtes SMS/WhatsApp et extractions mobiles selon ISO/IEC 27037 avec empreinte SHA-256 immédiate",
+        "Adresser une réquisition judiciaire aux opérateurs télécoms/Mobile Money (MTN MoMo, Orange Money) pour l'historique des transactions, dossiers KYC et journaux de remplacement SIM",
+        "Coordonner l'attribution technique avec l'ANTIC (CIRT) pour les journaux IP, WHOIS et hébergeurs"
+      ]
+    },
+    "keywords": [
+      "mobile money", "momo", "orange money", "mtn", "phishing", "hameconnage", "sim swap", "sim-swap",
+      "otp", "scam", "fraud", "fraude", "escroquerie", "wallet", "banking fraud", "payment", "paiement",
+      "transfer", "virement", "ring", "carding", "credit card", "visa", "bec", "invoice fraud", "crypto"
+    ]
+  },
+  {
+    "id": "L2010_012_S65",
+    "category_en": "Unauthorized System Access & Intrusion",
+    "category_fr": "Accès Non Autorisé & Intrusion Informatique",
+    "law_name": "Law No. 2010/012 of 21 December 2010 (Cybersecurity and Cybercriminality)",
+    "short_citation": "Law 2010/012 §65",
+    "article_number": "Section 65",
+    "offense_title": {
+      "en": "Unauthorized Access or Remaining in an Information System",
+      "fr": "Accès ou maintien non autorisé dans un système d'information"
+    },
+    "legal_definition": {
+      "en": "Breaking into, logging into, or staying inside a computer, server, database, email account, or network without authorization, including bypassing authentication or using stolen credentials.",
+      "fr": "Fait d'accéder ou de se maintenir frauduleusement dans tout ou partie d'un ordinateur, serveur, base de données, compte ou réseau informatique sans autorisation, notamment par contournement d'authentification ou vol d'identifiants."
+    },
+    "constitutive_elements": {
+      "en": [
+        "Existence of a protected computer, server, network, or digital account",
+        "Act of unauthorized entry or continued presence beyond authorized permissions",
+        "Knowledge and fraudulent intent (not accidental access)",
+        "Aggravating factor if security controls were bypassed or data was altered/exfiltrated"
+      ],
+      "fr": [
+        "Existence d'un système informatique, serveur, réseau ou compte numérique protégé",
+        "Acte d'accès sans droit ou maintien frauduleux au-delà des permissions accordées",
+        "Intention frauduleuse et connaissance du caractère illicite de l'accès",
+        "Circonstance aggravante en cas de contournement de sécurité, altération ou exfiltration de données"
+      ]
+    },
+    "statutory_penalties": {
+      "imprisonment_en": "5 to 10 years imprisonment",
+      "imprisonment_fr": "5 à 10 ans d'emprisonnement",
+      "fine_fcfa": "5,000,000 to 10,000,000 FCFA"
+    },
+    "forensic_requirements": {
+      "en": [
+        "Acquire server authentication logs (EVTX, SSH/Auditd, VPN, firewall, database access logs) with write-blockers and SHA-256 verification",
+        "Capture volatile memory (RAM) and active network connections if intrusion is ongoing",
+        "Preserve ISP NAT/IP lease records via judicial requisition and request ANTIC technical analysis"
+      ],
+      "fr": [
+        "Collecter les journaux d'authentification serveur (EVTX, SSH/Auditd, VPN, pare-feu, base de données) avec bloqueur d'écriture et empreinte SHA-256",
+        "Capturer la mémoire vive (RAM) et les connexions réseau actives si l'intrusion est en cours",
+        "Obtenir les journaux d'attribution IP auprès des FAI par réquisition judiciaire avec appui technique de l'ANTIC"
+      ]
+    },
+    "keywords": [
+      "unauthorized", "unauthorised", "intrusion", "hack", "hacking", "piratage", "breach", "server",
+      "serveur", "bank server", "database", "base de donnees", "account takeover", "brute force",
+      "credential", "login", "acces non autorise", "system access", "compromised", "exfiltration", "sql injection"
+    ]
+  },
+  {
+    "id": "L2010_012_S66",
+    "category_en": "System & Data Interference / Sabotage",
+    "category_fr": "Atteinte à l'Intégrité du Système ou des Données",
+    "law_name": "Law No. 2010/012 of 21 December 2010 (Cybersecurity and Cybercriminality)",
+    "short_citation": "Law 2010/012 §66",
+    "article_number": "Section 66",
+    "offense_title": {
+      "en": "Hindering System Functioning & Unlawful Data Alteration or Deletion",
+      "fr": "Entrave au fonctionnement d'un système et altération ou suppression de données"
+    },
+    "legal_definition": {
+      "en": "Intentionally disrupting, crashing, overloading (DDoS), encrypting, deleting, or corrupting computer systems or electronic data without legal right.",
+      "fr": "Fait d'entraver ou de fausser volontairement le fonctionnement d'un système informatique (DDoS, sabotage) ou de supprimer, chiffrer ou altérer frauduleusement des données électroniques."
+    },
+    "constitutive_elements": {
+      "en": [
+        "Deliberate act disrupting system availability or altering/deleting stored digital data",
+        "Absence of legal authorization or owner consent",
+        "Measurable operational disruption, data loss, or system degradation"
+      ],
+      "fr": [
+        "Acte délibéré perturbant la disponibilité d'un système ou supprimant/altérant des données",
+        "Absence d'autorisation légale ou de consentement du propriétaire du système",
+        "Dysfonctionnement mesurable, perte de données ou dégradation avérée du service"
+      ]
+    },
+    "statutory_penalties": {
+      "imprisonment_en": "5 to 10 years imprisonment",
+      "imprisonment_fr": "5 à 10 ans d'emprisonnement",
+      "fine_fcfa": "5,000,000 to 10,000,000 FCFA"
+    },
+    "forensic_requirements": {
+      "en": [
+        "Preserve network packet captures (PCAP), load-balancer logs, and affected disk images prior to system rebuild",
+        "Document downtime timestamps, deleted record audit trails, and backup integrity hashes",
+        "Submit incident telemetry to ANTIC CIRT for DDoS source/botnet correlation"
+      ],
+      "fr": [
+        "Conserver les captures réseau (PCAP), journaux de serveurs et images disques avant toute reconstruction",
+        "Documenter la chronologie d'indisponibilité, les pistes d'audit de suppression et les empreintes de sauvegardes",
+        "Transmettre les traces d'incident au CIRT de l'ANTIC pour corrélation des sources DDoS/botnet"
+      ]
+    },
+    "keywords": [
+      "ddos", "dos", "denial of service", "sabotage", "wipe", "wiper", "delete", "deletion", "suppression",
+      "corrupt", "alteration", "interference", "entrave", "ransomware", "encrypted", "crash", "disruption", "deface", "defacement"
+    ]
+  },
+  {
+    "id": "L2010_012_S67",
+    "category_en": "Malware, Spyware & Ransomware",
+    "category_fr": "Logiciels Malveillants, Espions & Rançongiciels",
+    "law_name": "Law No. 2010/012 of 21 December 2010 (Cybersecurity and Cybercriminality)",
+    "short_citation": "Law 2010/012 §67",
+    "article_number": "Section 67",
+    "offense_title": {
+      "en": "Design, Possession, or Distribution of Malware & Attack Tools",
+      "fr": "Conception, détention ou diffusion de logiciels malveillants"
+    },
+    "legal_definition": {
+      "en": "Creating, possessing, selling, or spreading viruses, trojans, keyloggers, spyware, or ransomware intended to compromise systems or steal data.",
+      "fr": "Fait de concevoir, détenir, céder ou diffuser sans motif légitime des virus, chevaux de Troie, enregistreurs de frappe, logiciels espions ou rançongiciels."
+    },
+    "constitutive_elements": {
+      "en": [
+        "Existence of a malicious program, script, payload, or exploit kit",
+        "Act of creation, possession, transmission, or deployment without legitimate security-testing authorization",
+        "Intent to compromise, monitor, or extort a target information system"
+      ],
+      "fr": [
+        "Existence d'un programme malveillant, script, charge utile ou outil d'exploitation",
+        "Acte de conception, détention, diffusion ou déploiement sans autorisation légitime",
+        "Intention de compromettre, espionner ou extorquer un système d'information"
+      ]
+    },
+    "statutory_penalties": {
+      "imprisonment_en": "5 to 10 years imprisonment",
+      "imprisonment_fr": "5 à 10 ans d'emprisonnement",
+      "fine_fcfa": "5,000,000 to 10,000,000 FCFA"
+    },
+    "forensic_requirements": {
+      "en": [
+        "Quarantine malware binaries inside AES-256-GCM encrypted vault and compute SHA-256 before YARA/sandbox analysis",
+        "Extract command-and-control (C2) IPs, domains, and ransom notes from infected hosts and PCAPs",
+        "Preserve delivery vectors (phishing email EML headers, malicious APK/DOCX attachments)"
+      ],
+      "fr": [
+        "Mettre en quarantaine les binaires malveillants dans le coffre chiffré AES-256-GCM avec empreinte SHA-256 avant analyse YARA/sandbox",
+        "Extraire les adresses IP/domaines C2 et notes de rançon depuis les hôtes infectés et captures PCAP",
+        "Conserver les vecteurs de propagation (en-têtes EML, pièces jointes APK/DOCX malveillantes)"
+      ]
+    },
+    "keywords": [
+      "malware", "ransomware", "rancongiciel", "trojan", "spyware", "keylogger", "virus", "worm",
+      "backdoor", "rat", "botnet", "exploit", "payload", "malicious apk", "logiciel malveillant", "espion", "pegasus"
+    ]
+  },
+  {
+    "id": "L2010_012_S68",
+    "category_en": "Illegal Interception of Communications",
+    "category_fr": "Interception Illégale de Communications",
+    "law_name": "Law No. 2010/012 of 21 December 2010 (Cybersecurity and Cybercriminality)",
+    "short_citation": "Law 2010/012 §68",
+    "article_number": "Section 68",
+    "offense_title": {
+      "en": "Unlawful Interception of Electronic Data or Communications",
+      "fr": "Interception illégale de données ou de communications électroniques"
+    },
+    "legal_definition": {
+      "en": "Secretly listening to, capturing, sniffing, or recording private electronic communications, network traffic, emails, or messages without a judicial warrant.",
+      "fr": "Fait d'intercepter, capter, écouter ou enregistrer par des moyens techniques des communications ou transmissions de données privées sans mandat judiciaire."
+    },
+    "constitutive_elements": {
+      "en": [
+        "Use of technical means (packet sniffer, MITM proxy, spyware, rogue base station)",
+        "Capture of non-public electronic transmissions or private messages",
+        "Absence of judicial authorization or party consent"
+      ],
+      "fr": [
+        "Recours à des moyens techniques (renifleur réseau, attaque MITM, logiciel espion, fausse antenne)",
+        "Captation de transmissions électroniques ou messages privés non publics",
+        "Absence d'autorisation judiciaire ou de consentement des parties"
+      ]
+    },
+    "statutory_penalties": {
+      "imprisonment_en": "5 to 10 years imprisonment",
+      "imprisonment_fr": "5 à 10 ans d'emprisonnement",
+      "fine_fcfa": "5,000,000 to 10,000,000 FCFA"
+    },
+    "forensic_requirements": {
+      "en": [
+        "Preserve router/switch ARP tables, PCAP captures, rogue access point configs, and suspect device logs",
+        "Verify absence of lawful interception authorization with judicial authorities",
+        "Hash seized interception hardware/software images under ISO/IEC 27037"
+      ],
+      "fr": [
+        "Conserver les tables ARP, captures PCAP, configurations de points d'accès pirates et journaux d'équipements",
+        "Vérifier l'absence de réquisition légale d'interception auprès du parquet",
+        "Calculer l'empreinte SHA-256 des équipements et logiciels d'écoute saisis selon ISO/IEC 27037"
+      ]
+    },
+    "keywords": [
+      "interception", "wiretap", "ecoute", "sniffing", "mitm", "man in the middle", "eavesdrop",
+      "packet capture", "espionnage", "rogue wifi", "imsi catcher", "whatsapp spy", "tapping"
+    ]
+  },
+  {
+    "id": "L2010_012_S74",
+    "category_en": "Identity Theft & Digital Impersonation",
+    "category_fr": "Usurpation d'Identité Numérique",
+    "law_name": "Law No. 2010/012 of 21 December 2010 (Cybersecurity and Cybercriminality)",
+    "short_citation": "Law 2010/012 §74",
+    "article_number": "Section 74",
+    "offense_title": {
+      "en": "Fraudulent Use of Digital Identity or Impersonation Online",
+      "fr": "Usurpation d'identité sur un réseau de communications électroniques"
+    },
+    "legal_definition": {
+      "en": "Creating fake social media profiles, cloned WhatsApp/Facebook accounts, spoofed official emails, or using another person's national ID/SIM details online to deceive others or harm their reputation.",
+      "fr": "Fait de créer de faux profils sociaux, cloner un compte WhatsApp/Facebook, usurper une adresse électronique ou utiliser les données d'identification d'autrui en ligne pour tromper des tiers ou nuire."
+    },
+    "constitutive_elements": {
+      "en": [
+        "Unauthorized use of another person's name, photograph, credentials, phone number, or institutional identity",
+        "Action carried out via an electronic communication network or social media platform",
+        "Intent to deceive third parties, disturb public peace, or harm the victim's honor or finances"
+      ],
+      "fr": [
+        "Utilisation sans autorisation du nom, de l'image, des identifiants, du numéro ou de la qualité d'autrui",
+        "Commission via un réseau de communications électroniques ou un réseau social",
+        "Intention de tromper des tiers, troubler la tranquillité ou porter atteinte à l'honneur ou au patrimoine"
+      ]
+    },
+    "statutory_penalties": {
+      "imprisonment_en": "2 to 5 years imprisonment",
+      "imprisonment_fr": "2 à 5 ans d'emprisonnement",
+      "fine_fcfa": "2,000,000 to 5,000,000 FCFA"
+    },
+    "forensic_requirements": {
+      "en": [
+        "Capture full profile URLs, numeric account IDs, archived HTML/screenshots with cryptographic timestamps (not cropped phone screenshots alone)",
+        "Request subscriber KYC, IP login history, and linked phone numbers via judicial requisition / mutual legal assistance",
+        "Collect witness statements and communications from deceived third parties"
+      ],
+      "fr": [
+        "Archiver les URL complètes, identifiants numériques de comptes et captures certifiées avec horodatage cryptographique",
+        "Requérir les dossiers KYC, historiques IP de connexion et numéros liés par réquisition judiciaire",
+        "Recueillir les témoignages et échanges numériques des tiers trompés par le faux compte"
+      ]
+    },
+    "keywords": [
+      "identity theft", "impersonation", "usurpation", "fake profile", "faux profil", "fake account",
+      "cloned account", "spoof", "spoofing", "catfish", "social media scam", "facebook", "whatsapp",
+      "cni", "national id", "stolen identity", "impostor"
+    ]
+  },
+  {
+    "id": "L2010_012_S75",
+    "category_en": "Online Blackmail, Sextortion & Intimate Content Abuse",
+    "category_fr": "Chantage en Ligne, Sextorsion & Atteinte à l'Intimité",
+    "law_name": "Law No. 2010/012 of 21 December 2010 (Cybersecurity and Cybercriminality)",
+    "short_citation": "Law 2010/012 §75",
+    "article_number": "Sections 75 & 76",
+    "offense_title": {
+      "en": "Online Blackmail, Sextortion & Non-Consensual Distribution of Intimate Media",
+      "fr": "Chantage numérique, sextorsion et diffusion non consentie d'images intimes"
+    },
+    "legal_definition": {
+      "en": "Threatening to publish private photos, videos, or messages on WhatsApp/social media unless the victim pays money or complies with demands, or publishing intimate/indecent content without consent.",
+      "fr": "Fait de menacer de diffuser des photos, vidéos ou messages privés sur WhatsApp ou les réseaux sociaux pour extorquer de l'argent ou des faveurs, ou de publier des contenus intimes sans consentement."
+    },
+    "constitutive_elements": {
+      "en": [
+        "Possession or recording of private, intimate, or compromising digital media/communications",
+        "Threat of online publication or actual distribution via electronic networks without consent",
+        "Demand for money (e.g., Mobile Money payment), favors, or intent to humiliate/coerce the victim",
+        "Severe aggravation if the victim is a minor (Section 76)"
+      ],
+      "fr": [
+        "Détention ou captation de contenus numériques privés, intimes ou compromettants",
+        "Menace de diffusion en ligne ou publication effective via des réseaux électroniques sans consentement",
+        "Exigence de rançon (Mobile Money), de faveurs ou intention de contraindre/humilier la victime",
+        "Aggravation sévère lorsque la victime est mineure (Article 76)"
+      ]
+    },
+    "statutory_penalties": {
+      "imprisonment_en": "1 to 2 years (5 to 10 years if aggravated / involving extortion or minors)",
+      "imprisonment_fr": "1 à 2 ans (5 à 10 ans en cas d'extorsion aggravée ou de victime mineure)",
+      "fine_fcfa": "1,000,000 to 5,000,000 FCFA (up to 10,000,000 FCFA if aggravated)"
+    },
+    "forensic_requirements": {
+      "en": [
+        "Extract complete WhatsApp/Telegram chat databases and original media files with metadata (EXIF, timestamps, sender phone numbers)",
+        "Seal victim & suspect Mobile Money demand numbers and issue urgent telecom KYC/CDR requisition",
+        "Apply strict access control and AES-256-GCM encryption to protect victim privacy throughout custody"
+      ],
+      "fr": [
+        "Extraire l'intégralité des bases de discussions WhatsApp/Telegram et fichiers médias originaux avec métadonnées (EXIF, horodatages, numéros)",
+        "Consigner les numéros Mobile Money utilisés pour la rançon et émettre une réquisition urgente KYC/CDR",
+        "Appliquer un chiffrement AES-256-GCM et un contrôle d'accès strict afin de protéger la dignité de la victime"
+      ]
+    },
+    "keywords": [
+      "blackmail", "chantage", "sextortion", "sextorsion", "extortion", "extorsion", "nudes", "intimate",
+      "revenge porn", "whatsapp blackmail", "threat", "menace", "ransom", "rancon", "harassment", "harcelement", "privacy", "intimite"
+    ]
+  },
+  {
+    "id": "L2010_012_S78",
+    "category_en": "Cyber-Defamation, Online Insults & False News",
+    "category_fr": "Cyberdiffamation, Injures & Fausses Nouvelles en Ligne",
+    "law_name": "Law No. 2010/012 of 21 December 2010 (Cybersecurity and Cybercriminality)",
+    "short_citation": "Law 2010/012 §78",
+    "article_number": "Section 78",
+    "offense_title": {
+      "en": "Propagation of False News, Cyber-Defamation & Public Insults Online",
+      "fr": "Propagation de fausses nouvelles, diffamation et injures par voie électronique"
+    },
+    "legal_definition": {
+      "en": "Publishing false statements, defamatory accusations, or abusive insults online via social media, blogs, or messaging groups that harm a person's reputation or public order.",
+      "fr": "Fait de publier ou propager par voie électronique (réseaux sociaux, blogs, groupes de messagerie) de fausses nouvelles, allégations diffamatoires ou injures portant atteinte à l'honneur ou à l'ordre public."
+    },
+    "constitutive_elements": {
+      "en": [
+        "Public or group publication via an electronic communication platform",
+        "False, unverified, defamatory, or insulting content targeting an identifiable person or institution",
+        "Intent to harm reputation or reckless publication without proof of truth"
+      ],
+      "fr": [
+        "Publication publique ou en groupe via une plateforme de communication électronique",
+        "Contenu faux, non vérifié, diffamatoire ou injurieux visant une personne ou institution identifiable",
+        "Intention de nuire à l'honneur ou diffusion sans preuve de véracité"
+      ]
+    },
+    "statutory_penalties": {
+      "imprisonment_en": "6 months to 2 years imprisonment",
+      "imprisonment_fr": "6 mois à 2 ans d'emprisonnement",
+      "fine_fcfa": "5,000,000 to 10,000,000 FCFA"
+    },
+    "forensic_requirements": {
+      "en": [
+        "Preserve full web pages (WARC/PDF + HTML source), URLs, post IDs, and publication timestamps immediately before deletion",
+        "Obtain bailiff/judicial officer verification report (constat d'huissier) alongside cryptographic SHA-256 sealing",
+        "Trace authoring account and IP metadata via ANTIC coordination / judicial requisition"
+      ],
+      "fr": [
+        "Archiver les pages web complètes (source HTML/PDF), URL, identifiants de publication et horodatages avant suppression",
+        "Associer un constat d'huissier au scellé cryptographique SHA-256 pour renforcer la recevabilité judiciaire",
+        "Identifier l'auteur et les métadonnées IP par coordination ANTIC et réquisition judiciaire"
+      ]
+    },
+    "keywords": [
+      "defamation", "diffamation", "insult", "injure", "fake news", "fausse nouvelle", "slander",
+      "libel", "cyberbullying", "cyberharcelement", "rumor", "rumeur", "reputation", "facebook post", "tiktok"
+    ]
+  },
+  {
+    "id": "L2010_012_S71",
+    "category_en": "Electronic Forgery & Digital Document Falsification",
+    "category_fr": "Faux Électronique & Falsification de Documents Numériques",
+    "law_name": "Law No. 2010/012 of 21 December 2010 (Cybersecurity and Cybercriminality)",
+    "short_citation": "Law 2010/012 §71",
+    "article_number": "Section 71",
+    "offense_title": {
+      "en": "Electronic Forgery & Falsification of Digital Records or Signatures",
+      "fr": "Faux électronique et falsification de documents ou signatures numériques"
+    },
+    "legal_definition": {
+      "en": "Altering, forging, or fabricating electronic certificates, transcripts, invoices, bank receipts, or digital signatures so they appear authentic for legal or financial use.",
+      "fr": "Fait de falsifier, altérer ou fabriquer des certificats électroniques, relevés, factures, reçus bancaires ou signatures numériques afin de les faire passer pour authentiques."
+    },
+    "constitutive_elements": {
+      "en": [
+        "Alteration or fabrication of electronic data carrying legal or evidentiary value",
+        "Intent to present the forged digital artifact as genuine",
+        "Actual or potential legal, administrative, or financial prejudice"
+      ],
+      "fr": [
+        "Altération ou fabrication de données électroniques à valeur juridique ou probante",
+        "Intention d'utiliser le document numérique falsifié comme authentique",
+        "Préjudice juridique, administratif ou financier avéré ou potentiel"
+      ]
+    },
+    "statutory_penalties": {
+      "imprisonment_en": "5 to 10 years imprisonment",
+      "imprisonment_fr": "5 à 10 ans d'emprisonnement",
+      "fine_fcfa": "5,000,000 to 10,000,000 FCFA"
+    },
+    "forensic_requirements": {
+      "en": [
+        "Preserve both the suspected forged file and the authentic reference document to inspect PDF/EXIF metadata, creation tools, and font anomalies",
+        "Verify digital signatures, QR payloads, or issuer database hashes against the forged copy",
+        "Seize authoring workstation/phone to recover editing project files and browser history"
+      ],
+      "fr": [
+        "Conserver le fichier présumé falsifié et l'original de référence afin d'analyser les métadonnées PDF/EXIF et traces de modification",
+        "Vérifier les signatures numériques, codes QR et empreintes officielles auprès de l'organisme émetteur",
+        "Saisir l'équipement utilisé pour retrouver les fichiers sources de retouche et l'historique"
+      ]
+    },
+    "keywords": [
+      "forgery", "faux", "forged", "falsification", "fake certificate", "diploma", "transcript",
+      "fake receipt", "invoice", "signature", "document", "pdf", "tamper", "tampering", "counterfeit", "contrefacon"
+    ]
+  },
+  {
+    "id": "PC2016_S318",
+    "category_en": "Penal Code Fraud (Escroquerie) & Breach of Trust",
+    "category_fr": "Escroquerie & Abus de Confiance (Code Pénal)",
+    "law_name": "Law No. 2016/007 of 12 July 2016 (Cameroon Penal Code)",
+    "short_citation": "Penal Code §318(1)",
+    "article_number": "Section 318(1)(b)-(c)",
+    "offense_title": {
+      "en": "Fraud (Escroquerie) & Misappropriation / Breach of Trust",
+      "fr": "Escroquerie et abus de confiance"
+    },
+    "legal_definition": {
+      "en": "Complementary Penal Code offense co-charged alongside Law 2010/012 when a suspect uses deceitful schemes or abuses a position of trust to steal money or property.",
+      "fr": "Infraction complémentaire du Code pénal régulièrement retenue avec la Loi 2010/012 lorsqu'un auteur emploie des manœuvres frauduleuses ou détourne des fonds confiés."
+    },
+    "constitutive_elements": {
+      "en": [
+        "Use of false identity, false status, or fraudulent maneuvers (or misappropriation of entrusted property)",
+        "Handing over of funds, digital assets, or property by the deceived victim",
+        "Fraudulent intent resulting in financial loss"
+      ],
+      "fr": [
+        "Usage de faux nom, fausse qualité ou manœuvres frauduleuses (ou détournement de biens remis)",
+        "Remise de fonds, actifs numériques ou biens par la victime trompée",
+        "Intention frauduleuse ayant entraîné un préjudice financier"
+      ]
+    },
+    "statutory_penalties": {
+      "imprisonment_en": "5 to 10 years imprisonment",
+      "imprisonment_fr": "5 à 10 ans d'emprisonnement",
+      "fine_fcfa": "100,000 to 1,000,000 FCFA"
+    },
+    "forensic_requirements": {
+      "en": [
+        "Compile end-to-end payment trail (Mobile Money receipts, bank transfer logs, chat promises) into a single SHA-256 sealed dossier",
+        "Link suspect bank/MoMo accounts to corroborated communications proving deceit prior to transfer"
+      ],
+      "fr": [
+        "Consolider l'ensemble du circuit financier (reçus Mobile Money, virements bancaires, échanges de promesses) dans un dossier scellé SHA-256",
+        "Relier les comptes bénéficiaires aux communications prouvant les manœuvres dolosives avant remise des fonds"
+      ]
+    },
+    "keywords": [
+      "mobile money", "momo", "phishing", "scam", "fraud", "fraude", "escroquerie", "breach of trust",
+      "abus de confiance", "embezzlement", "detournement", "investment scam", "ponzi", "crypto", "theft", "vol"
+    ]
+  },
+  {
+    "id": "PC2016_S301",
+    "category_en": "Conditional Threats & Criminal Extortion",
+    "category_fr": "Menaces sous Condition & Extorsion (Code Pénal)",
+    "law_name": "Law No. 2016/007 of 2016 (Cameroon Penal Code)",
+    "short_citation": "Penal Code §301-302",
+    "article_number": "Sections 301 & 302",
+    "offense_title": {
+      "en": "Conditional Threats & Coercion",
+      "fr": "Menaces sous condition et contrainte"
+    },
+    "legal_definition": {
+      "en": "Threatening a victim with violence, harm, or reputational exposure unless they pay money or perform a demanded act — commonly co-charged in WhatsApp blackmail and cyber-extortion cases.",
+      "fr": "Fait de menacer une victime d'atteinte à sa personne ou à son honneur sous condition de verser une somme ou d'accomplir un acte — co-inculpé dans les dossiers de chantage et cyber-extorsion."
+    },
+    "constitutive_elements": {
+      "en": [
+        "Explicit or implicit threat communicated in writing, audio, or electronic messages",
+        "Condition attached to the threat (demand for payment, silence, or action)",
+        "Intent to intimidate or coerce the victim"
+      ],
+      "fr": [
+        "Menace explicite ou implicite transmise par écrit, vocal ou messagerie électronique",
+        "Condition attachée à la menace (exigence de paiement, silence ou acte)",
+        "Intention d'intimider ou de contraindre la victime"
+      ]
+    },
+    "statutory_penalties": {
+      "imprisonment_en": "6 months to 3 years imprisonment (up to 5 years with order/condition)",
+      "imprisonment_fr": "6 mois à 3 ans d'emprisonnement (jusqu'à 5 ans avec ordre ou condition)",
+      "fine_fcfa": "50,000 to 500,000 FCFA"
+    },
+    "forensic_requirements": {
+      "en": [
+        "Preserve original voice notes (.opus/.ogg), SMS, and messaging exports with intact timestamps and sender IDs",
+        "Document chronology showing threat messages followed by payment demands"
+      ],
+      "fr": [
+        "Conserver les notes vocales originales (.opus/.ogg), SMS et exports de messagerie avec horodatages et identifiants expéditeur",
+        "Établir la chronologie reliant les messages de menace aux demandes de paiement"
+      ]
+    },
+    "keywords": [
+      "blackmail", "chantage", "sextortion", "sextorsion", "extortion", "extorsion", "threat",
+      "menace", "intimidation", "coercion", "contrainte", "ransom", "whatsapp"
+    ]
+  },
+  {
+    "id": "L2010_013_S55",
+    "category_en": "Telecom Subscriber & SIM/Network Requisition",
+    "category_fr": "Communications Électroniques, SIM & Réquisition Opérateurs",
+    "law_name": "Law No. 2010/013 of 21 December 2010 (Electronic Communications in Cameroon)",
+    "short_citation": "Law 2010/013 §55 & §82",
+    "article_number": "Sections 55 & 82",
+    "offense_title": {
+      "en": "Telecom Network Fraud, Unregistered SIM Abuse & Operator Data Requisition",
+      "fr": "Fraude sur réseaux de communications électroniques et réquisition opérateurs"
+    },
+    "legal_definition": {
+      "en": "Governs lawful subscriber identification, operator retention of connection/call detail records (CDRs), and penalizes fraudulent exploitation of telecom networks and SIM registration.",
+      "fr": "Encadre l'identification des abonnés, la conservation des journaux de connexion/CDR par les opérateurs et réprime l'exploitation frauduleuse des réseaux et cartes SIM."
+    },
+    "constitutive_elements": {
+      "en": [
+        "Use of unregistered, fraudulently registered, or unlawfully swapped SIM cards or telecom equipment",
+        "Exploitation of public electronic communication networks to commit fraud or conceal identity",
+        "Operator records linking IMEI, cell-tower geolocation, and MSISDN activity"
+      ],
+      "fr": [
+        "Utilisation de cartes SIM non identifiées, frauduleusement enregistrées ou détournées (SIM-swap)",
+        "Exploitation des réseaux publics de communications électroniques pour commettre une fraude ou dissimuler son identité",
+        "Traces opérateurs reliant IMEI, bornage antenne-relais et activité MSISDN"
+      ]
+    },
+    "statutory_penalties": {
+      "imprisonment_en": "1 to 5 years imprisonment",
+      "imprisonment_fr": "1 à 5 ans d'emprisonnement",
+      "fine_fcfa": "500,000 to 5,000,000 FCFA"
+    },
+    "forensic_requirements": {
+      "en": [
+        "Serve formal judicial requisition to MTN Cameroon, Orange Cameroun, Camtel, or Nexttel for CDRs, IMEI history, cell-site location, and SIM-swap agent logs",
+        "Verify physical SIM ICCID/IMSI on seized handsets under ISO/IEC 27037"
+      ],
+      "fr": [
+        "Notifier une réquisition judiciaire aux opérateurs (MTN, Orange, Camtel, Nexttel) pour les CDR, historiques IMEI, bornages et journaux d'agents SIM-swap",
+        "Relever les identifiants ICCID/IMSI physiques des cartes SIM saisies selon ISO/IEC 27037"
+      ]
+    },
+    "keywords": [
+      "sim swap", "sim-swap", "sim", "telecom", "mtn", "orange", "camtel", "cdr", "imei",
+      "phone", "telephone", "sms", "call", "appel", "mobile money", "momo", "gsm", "network"
+    ]
+  },
+  {
+    "id": "L2010_012_S52",
+    "category_en": "Digital Evidence Preservation & Court Admissibility",
+    "category_fr": "Conservation des Preuves Numériques & Recevabilité",
+    "law_name": "Law No. 2010/012 of 21 December 2010 (Cybersecurity and Cybercriminality)",
+    "short_citation": "Law 2010/012 §52-59",
+    "article_number": "Sections 52–59",
+    "offense_title": {
+      "en": "Search, Seizure, Preservation & Admissibility of Digital Evidence",
+      "fr": "Perquisition, saisie, conservation et admissibilité des preuves numériques"
+    },
+    "legal_definition": {
+      "en": "Establishes the procedural rules for seizing digital devices, copying electronic data, maintaining unbroken chain of custody, and ensuring electronic evidence is admissible before Cameroonian courts.",
+      "fr": "Définit les règles de procédure relatives à la saisie des équipements, la copie des données, le maintien de la chaîne de traçabilité et la recevabilité des preuves électroniques devant les juridictions camerounaises."
+    },
+    "constitutive_elements": {
+      "en": [
+        "Lawful seizure or acquisition backed by judicial warrant or prosecutorial requisition",
+        "Provable bit-for-bit integrity from acquisition to courtroom presentation (SHA-256 hash & unbroken custody log)",
+        "Clear documentation of who collected, held, and analyzed each digital exhibit"
+      ],
+      "fr": [
+        "Saisie ou acquisition régulière appuyée par un mandat ou une réquisition du parquet",
+        "Intégrité prouvée bit à bit de la saisie à la présentation au tribunal (empreinte SHA-256 et journal de garde intact)",
+        "Traçabilité complète des officiers ayant collecté, détenu et analysé chaque scellé"
+      ]
+    },
+    "statutory_penalties": {
+      "imprisonment_en": "Procedural compliance statute (non-compliance risks inadmissibility of evidence in court)",
+      "imprisonment_fr": "Disposition de procédure (le non-respect expose les preuves à l'irrecevabilité devant le tribunal)",
+      "fine_fcfa": "N/A — Evidentiary admissibility standard"
+    },
+    "forensic_requirements": {
+      "en": [
+        "Record acquisition place, time, method, and source device IMEI/serial per ISO/IEC 27037",
+        "Seal original file in AES-256-GCM encrypted vault with HMAC-SHA-256 chained custody log and export court PDF certificate"
+      ],
+      "fr": [
+        "Consigner le lieu, la date, la méthode d'acquisition et le numéro de série/IMEI selon ISO/IEC 27037",
+        "Sceller l'original dans le coffre AES-256-GCM avec journal chaîné HMAC-SHA-256 et éditer le certificat PDF pour la cour"
+      ]
+    },
+    "keywords": [
+      "evidence", "preuve", "forensic", "investigation", "enquete", "seizure", "saisie", "cybercrime",
+      "cybercriminalite", "digital", "numerique", "audit", "incident", "device", "laptop", "usb"
+    ]
+  }
+]

@@ -231,6 +231,12 @@ export function EvidenceDossierModal({
             {ev && (
               <div className="mono" style={{ color: "var(--ink-muted)", marginTop: 2 }}>
                 {ev.caseNumber} · {ev.caseTitle}
+                {ev.caseCitedArticles?.length > 0 && (
+                  <span>
+                    {" "}
+                    · {ev.caseCitedArticles.map((a) => a.short_citation).join(", ")}
+                  </span>
+                )}
               </div>
             )}
           </div>

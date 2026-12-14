@@ -104,6 +104,7 @@ export function publicRoutes({
       exhibit: {
         id: target.id,
         caseNumber: target.caseNumber,
+        caseCitedArticles: target.caseCitedArticles || [],
         originalFilename: target.originalFilename,
         sizeBytes: target.sizeBytes,
         sha256: target.sha256,

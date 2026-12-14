@@ -25,13 +25,14 @@ CREATE TYPE case_status AS ENUM ('OPEN', 'CLOSED', 'ARCHIVED');
 CREATE SEQUENCE case_number_seq;
 
 CREATE TABLE cases (
-    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    case_number  TEXT        NOT NULL UNIQUE,       -- e.g. CASE-2026-0001
-    title        TEXT        NOT NULL,
-    description  TEXT,
-    status       case_status NOT NULL DEFAULT 'OPEN',
-    created_by   UUID        NOT NULL REFERENCES users(id),
-    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    case_number     TEXT        NOT NULL UNIQUE,       -- e.g. CASE-2026-0001
+    title           TEXT        NOT NULL,
+    description     TEXT,
+    cited_articles  JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    status          case_status NOT NULL DEFAULT 'OPEN',
+    created_by      UUID        NOT NULL REFERENCES users(id),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- ---------------------------------------------------------------

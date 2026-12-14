@@ -110,6 +110,12 @@ export async function buildCustodyReportPdf({
 
     row("Evidence ID:", evidence.id);
     row("Case Number:", `${evidence.caseNumber} — ${evidence.caseTitle}`);
+    if (evidence.caseCitedArticles?.length > 0) {
+      const citationsText = evidence.caseCitedArticles
+        .map((a) => a.short_citation || `${a.law_name} (${a.article_number})`)
+        .join("; ");
+      row("Cited Cameroon Laws:", citationsText);
+    }
     row("Original Filename:", `${evidence.originalFilename} (${formatBytes(evidence.sizeBytes)})`);
     row("Description:", evidence.description);
     row("Collected By:", evidence.collectedByName);

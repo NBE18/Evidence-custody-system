@@ -48,7 +48,7 @@ export function memoryCaseRepo(userRepo) {
   const cases = new Map();
   let seq = 0;
   return {
-    async create({ title, description, createdBy }) {
+    async create({ title, description, citedArticles = [], createdBy }) {
       seq += 1;
       const owner = await userRepo.findById(createdBy);
       const c = {
@@ -56,6 +56,7 @@ export function memoryCaseRepo(userRepo) {
         caseNumber: `CASE-${new Date().getFullYear()}-${String(seq).padStart(4, "0")}`,
         title,
         description,
+        citedArticles: Array.isArray(citedArticles) ? citedArticles : [],
         status: "OPEN",
         createdBy,
         createdByName: owner?.fullName,
@@ -97,6 +98,7 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
       ...e,
       caseNumber: c?.caseNumber,
       caseTitle: c?.title,
+      caseCitedArticles: c?.citedArticles || [],
       collectedByName: cb?.fullName,
       currentHolderName: ch?.fullName,
       currentHolderRole: ch?.role,

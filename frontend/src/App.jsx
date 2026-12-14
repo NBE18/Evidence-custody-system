@@ -354,6 +354,7 @@ export function App() {
           {tab === "cases" && (
             <CasesView
               t={t}
+              lang={lang}
               user={user}
               cases={cases}
               onCreateCase={handleCreateCase}

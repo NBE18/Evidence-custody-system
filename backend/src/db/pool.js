@@ -80,6 +80,7 @@ export async function createEmbeddedPostgres(dataDir = undefined) {
           ALTER TYPE custody_action ADD VALUE 'ANALYSIS_EXECUTED';
         END IF;
       END $$;
+      ALTER TABLE cases ADD COLUMN IF NOT EXISTS cited_articles JSONB NOT NULL DEFAULT '[]'::jsonb;
     `);
   }
 

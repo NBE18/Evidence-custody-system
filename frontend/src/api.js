@@ -87,13 +87,15 @@ export const api = {
   // System-wide cryptographic audit
   getAuditOverview: () => request("/api/audit/overview"),
 
-  // Cases
+  // Cases & Cameroon Law Recognitive Agent
   listCases: (status) =>
     request(`/api/cases${status ? `?status=${encodeURIComponent(status)}` : ""}`),
   createCase: (payload) =>
     request("/api/cases", { method: "POST", body: payload }),
   updateCaseStatus: (id, status) =>
     request(`/api/cases/${id}/status`, { method: "PATCH", body: { status } }),
+  suggestLegalDescription: (payload) =>
+    request("/api/cases/suggest-legal-description", { method: "POST", body: payload }),
 
   // Evidence vault & custody chain
   listEvidence: ({ caseId, status } = {}) => {

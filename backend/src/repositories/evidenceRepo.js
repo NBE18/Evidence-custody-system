@@ -1,7 +1,7 @@
 import { GENESIS_HASH, createEntry } from "../services/hashChain.js";
 
 const EVIDENCE_FIELDS = `
-  e.id, e.case_id, c.case_number, c.title AS case_title,
+  e.id, e.case_id, c.case_number, c.title AS case_title, c.cited_articles AS case_cited_articles,
   e.description, e.original_filename, e.mime_type, e.size_bytes,
   e.sha256, e.md5, e.encrypted_sha256, e.encryption_iv, e.encryption_tag,
   e.storage_path, e.device_info, e.acquisition_notes,
@@ -13,11 +13,22 @@ const EVIDENCE_FIELDS = `
 
 function toEvidence(row) {
   if (!row) return null;
+  let caseCitedArticles = [];
+  if (Array.isArray(row.case_cited_articles)) {
+    caseCitedArticles = row.case_cited_articles;
+  } else if (typeof row.case_cited_articles === "string") {
+    try {
+      caseCitedArticles = JSON.parse(row.case_cited_articles);
+    } catch {
+      caseCitedArticles = [];
+    }
+  }
   return {
     id: row.id,
     caseId: row.case_id,
     caseNumber: row.case_number,
     caseTitle: row.case_title,
+    caseCitedArticles,
     description: row.description,
     originalFilename: row.original_filename,
     mimeType: row.mime_type,

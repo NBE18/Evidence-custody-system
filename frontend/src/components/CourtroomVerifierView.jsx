@@ -193,6 +193,15 @@ export function CourtroomVerifierView({ t, standalone = false, onBackToLogin }) 
                     <strong>
                       {result.exhibit.id} ({result.exhibit.caseNumber})
                     </strong>
+                    {result.exhibit.caseCitedArticles?.length > 0 && (
+                      <div className="citation-chip-row" style={{ marginTop: 4 }}>
+                        {result.exhibit.caseCitedArticles.map((a, i) => (
+                          <span key={i} className="tag">
+                            {a.short_citation}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div className="meta-cell">
                     <span>Original filename</span>
