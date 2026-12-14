@@ -1,7 +1,5 @@
 import { useEffect, useState } from "react";
 import {
-  ShieldCheck,
-  ShieldAlert,
   FileText,
   Download,
   ArrowRightLeft,
@@ -9,7 +7,7 @@ import {
   Printer,
   RefreshCw,
   FileCode2,
-  Link2,
+  ArrowRight,
   Unlink,
 } from "lucide-react";
 import { api } from "../api.js";
@@ -30,7 +28,7 @@ function prettyDetails(raw) {
     return Object.entries(obj)
       .filter(([, v]) => v !== null && v !== "")
       .map(([k, v]) => `${k}: ${v}`)
-      .join("  •  ");
+      .join(" · ");
   } catch {
     return raw;
   }
@@ -42,8 +40,8 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
   const [verifying, setVerifying] = useState(false);
   const [recordInLog, setRecordInLog] = useState(false);
   const [custodians, setCustodians] = useState([]);
-  const [actionMode, setActionMode] = useState(null); // "transfer" | "analyze" | null
-  const [transferMode, setTransferMode] = useState("dual"); // "dual" | "direct"
+  const [actionMode, setActionMode] = useState(null);
+  const [transferMode, setTransferMode] = useState("dual");
   const [toUserId, setToUserId] = useState("");
   const [reason, setReason] = useState("");
   const [tool, setTool] = useState("Autopsy 4.21 / Cellebrite Physical Analyzer");
@@ -100,11 +98,11 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
       if (transferMode === "dual") {
         const res = await api.initiateHandover({ evidenceId, toUserId, reason });
         setNotice(
-          `Dual-party handover ${res.handover.handoverCode} sent to ${res.handover.toUserName}. Recipient must verify & countersign receipt.`
+          `Handover request ${res.handover.handoverCode} sent to ${res.handover.toUserName}. Recipient must verify and countersign receipt.`
         );
       } else {
         await api.transferEvidence(evidenceId, { toUserId, reason });
-        setNotice("Direct custody transfer sealed into HMAC chain.");
+        setNotice("Custody transfer recorded in the HMAC hash chain.");
       }
       setReason("");
       setActionMode(null);
@@ -126,7 +124,7 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
       await api.analyzeEvidence(evidenceId, { tool, findings });
       setFindings("");
       setActionMode(null);
-      setNotice("Forensic analysis block sealed into custody chain.");
+      setNotice("Forensic analysis recorded in custody ledger.");
       await loadAll();
       onMutated();
     } catch (err) {
@@ -182,7 +180,7 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
         <head><title>Evidence Label ${ev.id}</title></head>
         <body style="font-family: monospace; padding: 20px; text-align: center; border: 2px solid #000; margin: 16px;">
           <h2 style="margin:0 0 4px;">DIGITAL EVIDENCE SEAL</h2>
-          <div style="font-size:12px;margin-bottom:10px;">ISO/IEC 27037 • Law No. 2010/012</div>
+          <div style="font-size:12px;margin-bottom:10px;">ISO/IEC 27037 · Law No. 2010/012</div>
           <img src="${dossier.qrDataUrl}" style="width:190px;height:190px;" />
           <div style="font-size:16px;font-weight:bold;margin:8px 0;">${ev.id}</div>
           <div style="font-size:12px;">Case: ${ev.caseNumber}</div>
@@ -200,7 +198,7 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
   function copyText(key, value) {
     navigator.clipboard?.writeText(value);
     setCopiedKey(key);
-    setTimeout(() => setCopiedKey(""), 1500);
+    setTimeout(() => setCopiedKey(""), 1400);
   }
 
   const ev = dossier?.evidence;
@@ -219,53 +217,39 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
       <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
-            <h2>
+            <h2 className="tabular">
               {ev ? `${ev.id} — ${ev.originalFilename}` : `Loading ${evidenceId}...`}
             </h2>
             {ev && (
-              <span style={{ fontSize: "0.78rem", color: "#67e8f9" }}>
-                {ev.caseNumber} • {ev.caseTitle}
-              </span>
+              <div className="mono" style={{ color: "var(--ink-muted)", marginTop: 2 }}>
+                {ev.caseNumber} · {ev.caseTitle}
+              </div>
             )}
           </div>
           <button className="btn btn-secondary btn-sm" onClick={onClose}>
-            ✕
+            Close
           </button>
         </div>
 
         <div className="modal-body">
-          {error && <div className="banner-error">{error}</div>}
-          {notice && (
-            <div className="banner banner-ok" style={{ marginBottom: 14 }}>
-              <span>{notice}</span>
-            </div>
-          )}
+          {error && <div className="error-inline">{error}</div>}
+          {notice && <div className="status-strip ok">{notice}</div>}
 
           {ev && (
             <>
-              {/* Action Toolbar */}
-              <div
-                style={{
-                  display: "flex",
-                  gap: 8,
-                  flexWrap: "wrap",
-                  marginBottom: 16,
-                  paddingBottom: 14,
-                  borderBottom: "1px solid rgba(148,163,184,0.16)",
-                }}
-              >
+              <div className="toolbar-row">
                 <button className="btn btn-primary btn-sm" onClick={handlePdf}>
-                  <FileText size={14} /> {t.exportPdfBtn}
+                  <FileText size={13} /> {t.exportPdfBtn}
                 </button>
                 <button className="btn btn-secondary btn-sm" onClick={handleProofBundle}>
-                  <FileCode2 size={14} /> {t.exportBundleBtn}
+                  <FileCode2 size={13} /> {t.exportBundleBtn}
                 </button>
                 {canDownloadFile && (
                   <button
                     className="btn btn-secondary btn-sm"
                     onClick={handleDownloadOriginal}
                   >
-                    <Download size={14} /> {t.downloadFileBtn}
+                    <Download size={13} /> {t.downloadFileBtn}
                   </button>
                 )}
                 {isCustodianOrAdmin && (
@@ -276,7 +260,7 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                         setActionMode(actionMode === "transfer" ? null : "transfer")
                       }
                     >
-                      <ArrowRightLeft size={14} /> {t.transferBtn}
+                      <ArrowRightLeft size={13} /> {t.transferBtn}
                     </button>
                     <button
                       className="btn btn-secondary btn-sm"
@@ -284,27 +268,17 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                         setActionMode(actionMode === "analyze" ? null : "analyze")
                       }
                     >
-                      <Microscope size={14} /> {t.analyzeBtn}
+                      <Microscope size={13} /> {t.analyzeBtn}
                     </button>
                   </>
                 )}
                 <button className="btn btn-secondary btn-sm" onClick={handlePrintQr}>
-                  <Printer size={14} /> {t.printQrBtn}
+                  <Printer size={13} /> {t.printQrBtn}
                 </button>
               </div>
 
-              {/* Inline Transfer / Dual-Party Handover Form */}
               {actionMode === "transfer" && (
-                <form
-                  onSubmit={handleTransfer}
-                  style={{
-                    background: "rgba(6, 182, 212, 0.08)",
-                    border: "1px solid rgba(6, 182, 212, 0.35)",
-                    borderRadius: 11,
-                    padding: 15,
-                    marginBottom: 16,
-                  }}
-                >
+                <form className="inline-drawer" onSubmit={handleTransfer}>
                   <div
                     style={{
                       display: "flex",
@@ -315,9 +289,7 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                       gap: 8,
                     }}
                   >
-                    <strong style={{ fontSize: "0.88rem", color: "#67e8f9" }}>
-                      Custody Handover Protocol
-                    </strong>
+                    <strong style={{ fontSize: 13 }}>Custody handover</strong>
                     <div className="filter-tabs">
                       <button
                         type="button"
@@ -326,7 +298,7 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                         }`}
                         onClick={() => setTransferMode("dual")}
                       >
-                        Dual-Party Countersign (ISO 27037)
+                        Dual-party countersign
                       </button>
                       <button
                         type="button"
@@ -335,7 +307,7 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                         }`}
                         onClick={() => setTransferMode("direct")}
                       >
-                        Direct Immediate Transfer
+                        Direct transfer
                       </button>
                     </div>
                   </div>
@@ -348,7 +320,7 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                     }}
                   >
                     <div className="field" style={{ marginBottom: 0 }}>
-                      <label>Recipient Custodian</label>
+                      <label>Recipient custodian</label>
                       <select
                         required
                         value={toUserId}
@@ -362,13 +334,13 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                       </select>
                     </div>
                     <div className="field" style={{ marginBottom: 0 }}>
-                      <label>Official Reason / Handover Note *</label>
+                      <label>Transfer reason *</label>
                       <input
                         required
                         minLength={3}
                         value={reason}
                         onChange={(e) => setReason(e.target.value)}
-                        placeholder="e.g. Handover to forensic lab for SQLite timeline extraction"
+                        placeholder="Handover to forensics lab for SQLite timeline extraction"
                       />
                     </div>
                     <button
@@ -377,39 +349,22 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                       disabled={busy || custodians.length === 0}
                     >
                       {busy
-                        ? "Processing..."
+                        ? "Saving..."
                         : transferMode === "dual"
-                        ? "Send Handover Request"
-                        : "Seal Direct Transfer"}
+                        ? "Request handover"
+                        : "Confirm transfer"}
                     </button>
                   </div>
                 </form>
               )}
 
-              {/* Inline Forensic Analysis Form */}
               {actionMode === "analyze" && (
-                <form
-                  onSubmit={handleAnalyze}
-                  style={{
-                    background: "rgba(16, 185, 129, 0.08)",
-                    border: "1px solid rgba(16, 185, 129, 0.35)",
-                    borderRadius: 11,
-                    padding: 15,
-                    marginBottom: 16,
-                  }}
-                >
-                  <strong
-                    style={{
-                      display: "block",
-                      marginBottom: 10,
-                      fontSize: "0.88rem",
-                      color: "#34d399",
-                    }}
-                  >
-                    Log Forensic Examination (Appends HMAC-Signed ANALYZED Block)
+                <form className="inline-drawer" onSubmit={handleAnalyze}>
+                  <strong style={{ display: "block", marginBottom: 10, fontSize: 13 }}>
+                    Record forensic examination
                   </strong>
                   <div className="field">
-                    <label>Forensic Tool & Version *</label>
+                    <label>Forensic tool &amp; version *</label>
                     <input
                       required
                       value={tool}
@@ -417,59 +372,43 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                     />
                   </div>
                   <div className="field">
-                    <label>Findings & Artifact Summary *</label>
+                    <label>Findings &amp; summary *</label>
                     <textarea
                       rows={2}
                       required
                       minLength={3}
                       value={findings}
                       onChange={(e) => setFindings(e.target.value)}
-                      placeholder="Describe extracted artifacts, timeline findings, verified hashes..."
+                      placeholder="Extracted artifacts, verified hashes, timeline notes..."
                     />
                   </div>
-                  <button type="submit" className="btn btn-success btn-sm" disabled={busy}>
-                    {busy ? "Recording..." : "Append Analysis to Chain"}
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                    {busy ? "Recording..." : "Append to custody chain"}
                   </button>
                 </form>
               )}
 
-              {/* Live Triple-Layer Integrity Panel */}
-              <div className="verify-panel">
+              {/* Verification Status & 3-Layer Table */}
+              <div style={{ marginBottom: 20 }}>
                 <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    flexWrap: "wrap",
-                    gap: 10,
-                  }}
+                  className={`status-strip ${verification?.overallValid ? "ok" : "breach"}`}
+                  style={{ marginBottom: 0 }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                    {verification?.overallValid ? (
-                      <span
-                        className="badge badge-ok"
-                        style={{ fontSize: "0.8rem", padding: "5px 12px" }}
-                      >
-                        <ShieldCheck size={15} /> {t.intactBadge} — {verification.summary}
-                      </span>
-                    ) : verification ? (
-                      <span
-                        className="badge badge-danger"
-                        style={{ fontSize: "0.8rem", padding: "5px 12px" }}
-                      >
-                        <ShieldAlert size={15} /> {t.tamperedBadge} — {verification.summary}
-                      </span>
-                    ) : null}
-                  </div>
-
+                  <span>
+                    <strong>
+                      {verification?.overallValid ? t.intactBadge : t.tamperedBadge}
+                    </strong>{" "}
+                    — {verification?.summary || "Checking..."}
+                  </span>
                   <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                     <label
                       style={{
-                        fontSize: "0.77rem",
-                        color: "#94a3b8",
-                        display: "flex",
+                        fontSize: 12,
+                        color: "var(--ink-primary)",
+                        display: "inline-flex",
                         alignItems: "center",
                         gap: 5,
+                        fontWeight: 500,
                       }}
                     >
                       <input
@@ -480,116 +419,115 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                       {t.recordVerifyInLog}
                     </label>
                     <button
-                      className="btn btn-primary btn-sm"
+                      className="btn btn-secondary btn-sm"
                       onClick={handleVerify}
                       disabled={verifying}
                     >
-                      <RefreshCw size={13} />
-                      {verifying ? t.verifying : t.verifyNow}
+                      <RefreshCw size={12} /> {verifying ? t.verifying : t.verifyNow}
                     </button>
                   </div>
                 </div>
 
                 {verification && (
-                  <div className="verify-layers">
-                    <div className={`layer-card ${fileLayerOk ? "ok" : "bad"}`}>
+                  <div className="layer-grid">
+                    <div className={`layer-cell ${fileLayerOk ? "ok" : "bad"}`}>
                       <strong>{t.layer1Title}</strong>
                       <div>
-                        Status: <b>{verification.layers.file.status}</b>
-                        {verification.layers.file.reason
-                          ? ` (${verification.layers.file.reason})`
-                          : " — GCM tag & SHA-256 match"}
+                        {fileLayerOk
+                          ? "Pass — GCM tag and decrypted SHA-256 match"
+                          : `Failed — ${verification.layers.file.status} (${verification.layers.file.reason})`}
                       </div>
                     </div>
-                    <div className={`layer-card ${chainLayerOk ? "ok" : "bad"}`}>
+                    <div className={`layer-cell ${chainLayerOk ? "ok" : "bad"}`}>
                       <strong>{t.layer2Title}</strong>
                       <div>
                         {chainLayerOk
-                          ? `All ${verification.layers.chain.totalEntries} HMAC blocks linked & valid`
-                          : `BROKEN (${verification.layers.chain.reason}${
-                              brokenLogId ? ` at Block #${brokenLogId}` : ""
-                            })`}
+                          ? `Pass — ${verification.layers.chain.totalEntries} linked HMAC entries`
+                          : `Failed — ${verification.layers.chain.reason}${
+                              brokenLogId ? ` at entry #${brokenLogId}` : ""
+                            }`}
                       </div>
                     </div>
-                    <div className={`layer-card ${genesisOk && chainLayerOk ? "ok" : "bad"}`}>
+                    <div className={`layer-cell ${genesisOk && chainLayerOk ? "ok" : "bad"}`}>
                       <strong>{t.layer3Title}</strong>
                       <div>
                         {genesisOk
-                          ? "Evidence SHA-256 matches Genesis Block #1 & Anchor"
-                          : "ALERT: Evidence table SHA-256 differs from Genesis Block #1!"}
+                          ? "Pass — matches genesis block #1 and anchor"
+                          : "Failed — evidence.sha256 differs from genesis block #1"}
                       </div>
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* Metadata + QR */}
-              <div className="dossier-grid">
-                <div className="meta-grid">
-                  <div className="meta-item">
+              {/* Metadata Grid + QR Tag */}
+              <div className="dossier-split">
+                <div className="meta-table">
+                  <div className="meta-cell">
                     <span>Description</span>
                     <strong>{ev.description}</strong>
                   </div>
-                  <div className="meta-item">
-                    <span>File & Size</span>
-                    <strong>
+                  <div className="meta-cell">
+                    <span>File &amp; size</span>
+                    <strong className="tabular">
                       {ev.originalFilename} ({formatBytes(ev.sizeBytes)})
                     </strong>
                   </div>
-                  <div className="meta-item">
-                    <span>Collected By</span>
+                  <div className="meta-cell">
+                    <span>Collected by</span>
                     <strong>{ev.collectedByName}</strong>
                   </div>
-                  <div className="meta-item">
-                    <span>Collection Time</span>
-                    <strong>{formatTs(ev.collectedAt)}</strong>
+                  <div className="meta-cell">
+                    <span>Collection timestamp</span>
+                    <strong className="tabular">{formatTs(ev.collectedAt)}</strong>
                   </div>
-                  <div className="meta-item">
-                    <span>Collection Place</span>
+                  <div className="meta-cell">
+                    <span>Location</span>
                     <strong>{ev.collectionPlace}</strong>
                   </div>
-                  <div className="meta-item">
-                    <span>Collection Method</span>
+                  <div className="meta-cell">
+                    <span>Acquisition method</span>
                     <strong>{ev.collectionMethod}</strong>
                   </div>
-                  <div className="meta-item">
-                    <span>Source Device</span>
+                  <div className="meta-cell">
+                    <span>Source device</span>
                     <strong>{ev.deviceInfo || "—"}</strong>
                   </div>
-                  <div className="meta-item">
-                    <span>Current Custodian & Status</span>
+                  <div className="meta-cell">
+                    <span>Current custodian</span>
                     <strong>
-                      {ev.currentHolderName} ({ev.currentHolderRole}) • {ev.status}
+                      {ev.currentHolderName} ({ev.currentHolderRole}) · {ev.status}
                     </strong>
                   </div>
                 </div>
 
-                <div className="qr-box">
+                <div className="qr-frame">
                   <img src={dossier.qrDataUrl} alt={`QR ${ev.id}`} />
-                  <div className="mono" style={{ fontWeight: 800 }}>
+                  <div className="mono" style={{ fontWeight: 600 }}>
                     {ev.id}
                   </div>
-                  <div style={{ fontSize: "0.7rem", color: "#475569", marginTop: 2 }}>
-                    ISO/IEC 27037 Evidence Seal
+                  <div style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+                    ISO/IEC 27037 tag
                   </div>
                 </div>
               </div>
 
               {/* Cryptographic Fingerprints */}
-              <div className="hash-box">
-                <h4>{t.cryptoFingerprints}</h4>
+              <div className="digest-block">
+                <div className="digest-block-head">{t.cryptoFingerprints}</div>
                 {[
                   ["Original SHA-256", ev.sha256],
-                  ["Original MD5", ev.md5 || "N/A"],
+                  ["Original MD5", ev.md5 || "—"],
                   ["Vault AES-GCM SHA-256", ev.encryptedSha256],
-                  ["Latest Chain Anchor", dossier.latestAnchor?.entryHash || "N/A"],
+                  ["Latest Chain Anchor", dossier.latestAnchor?.entryHash || "—"],
                 ].map(([label, val]) => (
-                  <div className="hash-row" key={label}>
-                    <span className="hash-label">{label}</span>
-                    <span className="hash-val">{val}</span>
+                  <div className="digest-row" key={label}>
+                    <span className="digest-label">{label}</span>
+                    <span className="digest-val">{val}</span>
                     <button
                       type="button"
-                      className="copy-mini"
+                      className="btn btn-secondary btn-sm"
+                      style={{ height: 24, padding: "0 8px", fontSize: 11 }}
                       onClick={() => copyText(label, val)}
                     >
                       {copiedKey === label ? "Copied" : "Copy"}
@@ -598,24 +536,24 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                 ))}
               </div>
 
-              {/* Visual Connected Cryptographic Chain Graph */}
-              <h3 style={{ margin: "0 0 10px", fontSize: "0.95rem", color: "#ffffff" }}>
-                {t.custodyTimeline} ({logs.length} sealed blocks)
+              {/* Horizontal Chain Schematic */}
+              <h3 style={{ margin: "0 0 10px", fontSize: 13.5, fontWeight: 700 }}>
+                {t.custodyTimeline} ({logs.length})
               </h3>
-              <div className="chain-visual-strip">
+              <div className="chain-schematic">
                 <div className="chain-node genesis">
-                  <strong>GENESIS SEED</strong>
+                  <strong>GENESIS</strong>
                   <span>00000000…0000</span>
                 </div>
                 {logs.map((entry, idx) => {
                   const isBroken = brokenLogId === entry.id;
                   return (
                     <div
-                      key={`graph-${entry.id}`}
+                      key={`node-${entry.id}`}
                       style={{ display: "flex", alignItems: "center" }}
                     >
-                      <div className={`chain-connector ${isBroken ? "broken" : ""}`}>
-                        {isBroken ? <Unlink size={16} /> : <Link2 size={16} />}
+                      <div className={`chain-link ${isBroken ? "broken" : ""}`}>
+                        {isBroken ? <Unlink size={14} /> : <ArrowRight size={14} />}
                       </div>
                       <div className={`chain-node ${isBroken ? "broken" : ""}`}>
                         <strong>
@@ -628,44 +566,42 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                 })}
               </div>
 
-              {/* Detailed Custody Blocks */}
-              <div className="chain-list">
+              {/* Chronological Ledger Entries */}
+              <div className="ledger-entries">
                 {logs.map((entry, index) => {
                   const isBroken = brokenLogId === entry.id;
                   return (
                     <div
                       key={entry.id}
-                      className={`chain-block ${isBroken ? "broken" : ""}`}
+                      className={`ledger-entry ${isBroken ? "broken" : ""}`}
                     >
-                      <div className="chain-head">
+                      <div className="ledger-entry-top">
                         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <span className="mono" style={{ fontWeight: 700, color: "#67e8f9" }}>
-                            Block #{index + 1} (DB ID #{entry.id})
+                          <span className="mono" style={{ fontWeight: 600 }}>
+                            #{index + 1} (ID {entry.id})
                           </span>
-                          <span className={`badge ${isBroken ? "badge-danger" : "badge-blue"}`}>
+                          <span className={`tag ${isBroken ? "tag-breach" : ""}`}>
                             {entry.action}
                           </span>
                           {isBroken && (
-                            <span className="badge badge-danger">
-                              TAMPER DETECTED AT THIS BLOCK
-                            </span>
+                            <span className="tag tag-breach">Tamper detected here</span>
                           )}
                         </div>
-                        <span style={{ fontSize: "0.77rem", color: "#94a3b8" }}>
-                          {entry.userName} ({entry.userRole}) • {formatTs(entry.timestampMs)}
+                        <span className="mono" style={{ color: "var(--ink-muted)" }}>
+                          {entry.userName} ({entry.userRole}) · {formatTs(entry.timestampMs)}
                         </span>
                       </div>
 
-                      <div style={{ fontSize: "0.82rem", color: "#e2e8f0", wordBreak: "break-word" }}>
+                      <div style={{ fontSize: 12.5, wordBreak: "break-word" }}>
                         {prettyDetails(entry.details)}
                       </div>
 
-                      <div className="chain-hashes">
+                      <div className="ledger-hashes">
                         <div title={entry.prevHash}>
-                          prev_hash: {entry.prevHash.slice(0, 30)}…
+                          prev: {entry.prevHash.slice(0, 28)}…
                         </div>
                         <div title={entry.entryHash}>
-                          entry_hmac: {entry.entryHash.slice(0, 30)}…
+                          hmac: {entry.entryHash.slice(0, 28)}…
                         </div>
                       </div>
                     </div>

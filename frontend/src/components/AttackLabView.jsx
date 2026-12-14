@@ -1,13 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-  Zap,
-  ShieldAlert,
-  ShieldCheck,
-  RotateCcw,
-  Terminal,
-  Download,
-  Eye,
-} from "lucide-react";
+import { RotateCcw, Download, Eye } from "lucide-react";
 import { api } from "../api.js";
 
 export function AttackLabView({ evidenceList, onMutated, onInspectEvidence }) {
@@ -19,7 +11,7 @@ export function AttackLabView({ evidenceList, onMutated, onInspectEvidence }) {
     {
       ts: new Date().toLocaleTimeString(),
       level: "info",
-      text: "Red-Team VAPT Attack Lab initialized. Select a sealed exhibit and trigger an attack to watch live cryptographic defenses react.",
+      text: "Tamper simulation workbench ready. Select an exhibit and run a fault injection test.",
     },
   ]);
 
@@ -86,9 +78,9 @@ export function AttackLabView({ evidenceList, onMutated, onInspectEvidence }) {
     if (!targetId) return;
     try {
       await api.downloadOriginalEvidence(targetId);
-      logEvent("ok", `[EXPORT TEST] Vault is intact — authorized raw export succeeded.`);
+      logEvent("ok", "[EXPORT CHECK] Exhibit is intact — authorized export succeeded.");
     } catch (err) {
-      logEvent("attack", `[QUARANTINE ENFORCED] Export blocked -> ${err.message}`);
+      logEvent("attack", `[QUARANTINE ACTIVE] Export refused -> ${err.message}`);
     }
   }
 
@@ -98,38 +90,28 @@ export function AttackLabView({ evidenceList, onMutated, onInspectEvidence }) {
 
   return (
     <div>
-      <div className="banner banner-warn">
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <Zap size={20} />
-          <span>
-            <strong>LIVE DEFENSE VAPT ATTACK LAB</strong> — Safely launch real disk & database
-            tampering attacks against a sealed exhibit to demonstrate triple-layer detection,
-            quarantine, and snapshot restoration in front of the jury.
-          </span>
-        </div>
+      <div className="status-strip warn">
+        <span>
+          <strong>Tamper Simulation Workbench</strong> — Controlled fault injection for live
+          verification testing. All changes are backed up automatically and restored in one click.
+        </span>
         {anyActive && (
-          <button className="btn btn-success btn-sm" onClick={handleRestore} disabled={busy}>
-            <RotateCcw size={14} /> Restore Clean Snapshot
+          <button className="btn btn-primary btn-sm" onClick={handleRestore} disabled={busy}>
+            <RotateCcw size={13} /> Restore snapshot
           </button>
         )}
       </div>
 
-      {/* Target Selector + Live Telemetry Status */}
-      <div className="card" style={{ marginBottom: 18 }}>
-        <div className="card-header">
-          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            <h3>Target Exhibit:</h3>
+      {/* Target Exhibit & Live 3-Layer Verification */}
+      <div className="panel" style={{ marginBottom: 20 }}>
+        <div className="panel-header">
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <h2>Target Exhibit</h2>
             <select
+              className="control-select mono"
+              aria-label="Target exhibit"
               value={targetId}
               onChange={(e) => setTargetId(e.target.value)}
-              style={{
-                padding: "7px 12px",
-                borderRadius: 8,
-                background: "#080f1f",
-                color: "#67e8f9",
-                border: "1px solid rgba(56,189,248,0.4)",
-                fontFamily: "var(--mono)",
-              }}
             >
               {evidenceList.map((ev) => (
                 <option key={ev.id} value={ev.id}>
@@ -139,83 +121,62 @@ export function AttackLabView({ evidenceList, onMutated, onInspectEvidence }) {
             </select>
           </div>
 
-          <div style={{ display: "flex", gap: 8 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button
               className="btn btn-secondary btn-sm"
               onClick={testQuarantineDownload}
               disabled={!targetId || busy}
             >
-              <Download size={14} /> Test Export Quarantine
+              <Download size={13} /> Test export quarantine
             </button>
             <button
-              className="btn btn-primary btn-sm"
+              className="btn btn-secondary btn-sm"
               onClick={() => targetId && onInspectEvidence(targetId)}
               disabled={!targetId}
             >
-              <Eye size={14} /> View Visual Broken Chain
+              <Eye size={13} /> Inspect chain
             </button>
             <button
-              className="btn btn-success btn-sm"
+              className="btn btn-primary btn-sm"
               onClick={handleRestore}
               disabled={!targetId || busy}
             >
-              <RotateCcw size={14} /> Restore Snapshot
+              <RotateCcw size={13} /> Restore clean state
             </button>
           </div>
         </div>
 
-        <div className="modal-body">
+        <div className="panel-body">
           {verification && (
-            <div className="verify-layers" style={{ marginTop: 0 }}>
-              <div className={`layer-card ${verification.layers.file.intact ? "ok" : "bad"}`}>
-                <strong>
-                  {verification.layers.file.intact ? (
-                    <ShieldCheck size={14} color="#34d399" />
-                  ) : (
-                    <ShieldAlert size={14} color="#f87171" />
-                  )}{" "}
-                  Layer 1: AES-256-GCM Vault
-                </strong>
+            <div className="layer-grid" style={{ marginTop: 0 }}>
+              <div className={`layer-cell ${verification.layers.file.intact ? "ok" : "bad"}`}>
+                <strong>Layer 1 · AES-256-GCM Disk Vault</strong>
                 <div>
                   {verification.layers.file.intact
-                    ? "INTACT — Ciphertext SHA-256 & 128-bit GCM auth tag valid"
-                    : `BREACHED — ${verification.layers.file.status} (${verification.layers.file.reason})`}
+                    ? "Intact — ciphertext SHA-256 and GCM auth tag valid"
+                    : `Breach — ${verification.layers.file.status} (${verification.layers.file.reason})`}
                 </div>
               </div>
 
-              <div className={`layer-card ${verification.layers.chain.valid ? "ok" : "bad"}`}>
-                <strong>
-                  {verification.layers.chain.valid ? (
-                    <ShieldCheck size={14} color="#34d399" />
-                  ) : (
-                    <ShieldAlert size={14} color="#f87171" />
-                  )}{" "}
-                  Layer 2: HMAC-SHA256 Hash Chain
-                </strong>
+              <div className={`layer-cell ${verification.layers.chain.valid ? "ok" : "bad"}`}>
+                <strong>Layer 2 · HMAC-SHA256 Hash Chain</strong>
                 <div>
                   {verification.layers.chain.valid
-                    ? `INTACT — All ${verification.layers.chain.totalEntries} blocks linked`
-                    : `BROKEN — ${verification.layers.chain.reason} at Block #${verification.layers.chain.brokenAt}`}
+                    ? `Intact — all ${verification.layers.chain.totalEntries} entries valid`
+                    : `Breach — ${verification.layers.chain.reason} at entry #${verification.layers.chain.brokenAt}`}
                 </div>
               </div>
 
               <div
-                className={`layer-card ${
+                className={`layer-cell ${
                   verification.layers.chain.genesisHashMatch ? "ok" : "bad"
                 }`}
               >
-                <strong>
-                  {verification.layers.chain.genesisHashMatch ? (
-                    <ShieldCheck size={14} color="#34d399" />
-                  ) : (
-                    <ShieldAlert size={14} color="#f87171" />
-                  )}{" "}
-                  Layer 3: Genesis Cross-Check
-                </strong>
+                <strong>Layer 3 · Genesis Cross-Check</strong>
                 <div>
                   {verification.layers.chain.genesisHashMatch
-                    ? "INTACT — evidence.sha256 matches Genesis Block #1"
-                    : "BREACHED — evidence.sha256 altered vs Genesis Block #1!"}
+                    ? "Intact — evidence.sha256 matches genesis block #1"
+                    : "Breach — evidence.sha256 altered vs genesis block #1"}
                 </div>
               </div>
             </div>
@@ -223,87 +184,82 @@ export function AttackLabView({ evidenceList, onMutated, onInspectEvidence }) {
         </div>
       </div>
 
-      {/* 3 One-Click Attack Launchers */}
-      <div className="attack-grid">
-        <div className={`attack-card ${active.diskBitFlip ? "active" : ""}`}>
+      {/* 3 Fault Injection Controls */}
+      <div className="sim-grid">
+        <div className={`sim-cell ${active.diskBitFlip ? "active" : ""}`}>
           <div>
-            <h4>1. Encrypted Vault Bit-Flip Attack</h4>
+            <h4>1. Encrypted file bit-flip</h4>
             <p>
-              Modifies exactly <strong>1 single bit</strong> inside the AES-256-GCM encrypted file
-              on disk. Tests Layer 1 ciphertext hashing, GCM authentication tag verification, and
-              automatic HTTP 409 export quarantine.
+              Flips 1 single bit inside the AES-256-GCM ciphertext on disk. Triggers Layer 1
+              ciphertext mismatch, GCM auth failure, and HTTP 409 export quarantine.
             </p>
           </div>
           <button
-            className="btn btn-danger"
+            className="btn btn-danger btn-sm"
             disabled={!targetId || busy}
             onClick={() => triggerAttack("disk_bitflip", "DISK BIT-FLIP")}
           >
-            <Zap size={15} /> {active.diskBitFlip ? "Re-Trigger Bit-Flip" : "Launch Bit-Flip Attack"}
+            {active.diskBitFlip ? "Re-run bit-flip" : "Run bit-flip"}
           </button>
         </div>
 
-        <div className={`attack-card ${active.insiderLogEdit ? "active" : ""}`}>
+        <div className={`sim-cell ${active.insiderLogEdit ? "active" : ""}`}>
           <div>
-            <h4>2. Insider DBA Custody Log Forgery</h4>
+            <h4>2. Insider DBA log mutation</h4>
             <p>
-              Simulates a rogue superuser disabling the PostgreSQL <code>custody_log_no_update</code>{" "}
-              trigger to secretly rewrite a custody record. Tests Layer 2 external-key{" "}
-              <code>HMAC-SHA256</code> chain break detection.
+              Temporarily disables the append-only PostgreSQL trigger as superuser and alters a{" "}
+              <code className="mono">custody_log</code> entry. Caught by Layer 2 external-key HMAC
+              verification.
             </p>
           </div>
           <button
-            className="btn btn-danger"
+            className="btn btn-danger btn-sm"
             disabled={!targetId || busy}
-            onClick={() => triggerAttack("db_log_edit", "INSIDER DBA FORGERY")}
+            onClick={() => triggerAttack("db_log_edit", "INSIDER DBA EDIT")}
           >
-            <Zap size={15} />{" "}
-            {active.insiderLogEdit ? "Re-Trigger DBA Attack" : "Launch Insider DBA Forgery"}
+            {active.insiderLogEdit ? "Re-run DBA edit" : "Run DBA log edit"}
           </button>
         </div>
 
-        <div className={`attack-card ${active.stealthHashOverwrite ? "active" : ""}`}>
+        <div className={`sim-cell ${active.stealthHashOverwrite ? "active" : ""}`}>
           <div>
-            <h4>3. Stealth Evidence Hash Overwrite</h4>
+            <h4>3. Stealth hash overwrite</h4>
             <p>
-              Simulates an insider overwriting <code>evidence.sha256</code> in PostgreSQL to cover
-              up a swapped file. Tests Layer 3 cryptographic cross-check against Genesis Block #1
-              sealed in the HMAC chain.
+              Overwrites <code className="mono">evidence.sha256</code> directly in the evidence
+              table to mask a substituted file. Caught by Layer 3 cross-check against genesis block
+              #1.
             </p>
           </div>
           <button
-            className="btn btn-danger"
+            className="btn btn-danger btn-sm"
             disabled={!targetId || busy}
-            onClick={() => triggerAttack("db_hash_swap", "STEALTH HASH SWAP")}
+            onClick={() => triggerAttack("db_hash_swap", "HASH OVERWRITE")}
           >
-            <Zap size={15} />{" "}
-            {active.stealthHashOverwrite ? "Re-Trigger Hash Swap" : "Launch Stealth Hash Swap"}
+            {active.stealthHashOverwrite ? "Re-run hash overwrite" : "Run hash overwrite"}
           </button>
         </div>
       </div>
 
-      {/* Live Forensic Telemetry Console */}
-      <div className="card">
-        <div className="card-header">
-          <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Terminal size={16} color="#22d3ee" /> Live Intrusion & Detection Telemetry Log
-          </h3>
+      {/* Console Event Output */}
+      <div className="panel">
+        <div className="panel-header">
+          <h3>Verification Event Output</h3>
         </div>
-        <div className="modal-body" style={{ padding: 14 }}>
-          <div className="terminal-log">
+        <div className="panel-body">
+          <div className="console-log">
             {events.map((ev, i) => (
-              <div className="terminal-line" key={i}>
-                <span style={{ color: "#64748b" }}>[{ev.ts}] </span>
+              <div className="console-line" key={i}>
+                <span style={{ color: "#8c919a" }}>[{ev.ts}] </span>
                 <span
                   style={{
                     color:
                       ev.level === "attack"
-                        ? "#f87171"
+                        ? "#f97066"
                         : ev.level === "ok"
-                        ? "#34d399"
+                        ? "#6ce9a6"
                         : ev.level === "error"
-                        ? "#fbbf24"
-                        : "#67e8f9",
+                        ? "#fec84b"
+                        : "#e4e6ea",
                   }}
                 >
                   {ev.text}

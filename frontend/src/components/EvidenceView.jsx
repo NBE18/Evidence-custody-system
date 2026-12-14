@@ -1,4 +1,4 @@
-import { Eye, Plus, FileText } from "lucide-react";
+import { Plus, FileText } from "lucide-react";
 
 function formatSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
@@ -20,23 +20,17 @@ export function EvidenceView({
   const canIntake = user.role === "ADMIN" || user.role === "INVESTIGATOR";
 
   return (
-    <div className="card">
-      <div className="card-header">
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <h3>Sealed Digital Evidence Registry</h3>
+    <div className="panel">
+      <div className="panel-header">
+        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <h2>Encrypted Evidence Registry</h2>
           <select
+            className="control-select"
+            aria-label="Filter by case"
             value={selectedCaseId}
             onChange={(e) => onSelectCaseId(e.target.value)}
-            style={{
-              padding: "6px 10px",
-              borderRadius: 7,
-              background: "#080f1f",
-              color: "#e2e8f0",
-              border: "1px solid rgba(148,163,184,0.28)",
-              fontSize: "0.83rem",
-            }}
           >
-            <option value="">All Investigation Cases</option>
+            <option value="">All cases</option>
             {cases.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.caseNumber} — {c.title}
@@ -50,8 +44,7 @@ export function EvidenceView({
             className="btn btn-primary btn-sm"
             onClick={() => onOpenIntake(selectedCaseId)}
           >
-            <Plus size={14} />
-            {t.sealEvidenceBtn}
+            <Plus size={13} /> {t.sealEvidenceBtn}
           </button>
         )}
       </div>
@@ -60,10 +53,10 @@ export function EvidenceView({
         <table>
           <thead>
             <tr>
-              <th>Evidence ID</th>
+              <th>Exhibit ID</th>
               <th>Case</th>
-              <th>File & Size</th>
-              <th>Original SHA-256</th>
+              <th>Original File</th>
+              <th>SHA-256 Digest</th>
               <th>Custodian</th>
               <th>Status</th>
               <th>Actions</th>
@@ -72,34 +65,34 @@ export function EvidenceView({
           <tbody>
             {evidenceList.length === 0 ? (
               <tr>
-                <td colSpan={7} style={{ textAlign: "center", padding: 28, color: "#64748b" }}>
+                <td colSpan={7} style={{ textAlign: "center", padding: 32, color: "var(--ink-muted)" }}>
                   {t.noEvidenceYet}
                 </td>
               </tr>
             ) : (
               evidenceList.map((ev) => (
                 <tr key={ev.id}>
-                  <td className="mono" style={{ fontWeight: 700 }}>
+                  <td className="mono" style={{ fontWeight: 600 }}>
                     {ev.id}
                   </td>
-                  <td>{ev.caseNumber}</td>
+                  <td className="mono">{ev.caseNumber}</td>
                   <td>
-                    <strong>{ev.originalFilename}</strong>
-                    <div style={{ fontSize: "0.75rem", color: "#64748b" }}>
-                      {formatSize(ev.sizeBytes)} • {ev.collectionPlace}
+                    <div style={{ fontWeight: 600 }}>{ev.originalFilename}</div>
+                    <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                      {formatSize(ev.sizeBytes)} · {ev.collectionPlace}
                     </div>
                   </td>
                   <td className="mono" title={ev.sha256}>
-                    {ev.sha256.slice(0, 16)}…{ev.sha256.slice(-8)}
+                    {ev.sha256.slice(0, 14)}…{ev.sha256.slice(-8)}
                   </td>
                   <td>
-                    {ev.currentHolderName}
-                    <div style={{ fontSize: "0.73rem", color: "#64748b" }}>
+                    <div>{ev.currentHolderName}</div>
+                    <div className="mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
                       {ev.currentHolderRole}
                     </div>
                   </td>
                   <td>
-                    <span className="badge badge-blue">{ev.status}</span>
+                    <span className="tag">{ev.status}</span>
                   </td>
                   <td>
                     <div style={{ display: "flex", gap: 6 }}>
@@ -107,7 +100,7 @@ export function EvidenceView({
                         className="btn btn-primary btn-sm"
                         onClick={() => onInspectEvidence(ev.id)}
                       >
-                        <Eye size={13} /> {t.inspectDossier}
+                        {t.inspectDossier}
                       </button>
                       <button
                         className="btn btn-secondary btn-sm"

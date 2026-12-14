@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FolderPlus, Plus, Eye } from "lucide-react";
+import { Plus } from "lucide-react";
 
 export function CasesView({
   t,
@@ -38,9 +38,9 @@ export function CasesView({
 
   return (
     <div>
-      <div className="card">
-        <div className="card-header">
-          <div className="filter-tabs">
+      <div className="panel">
+        <div className="panel-header">
+          <div className="filter-tabs" role="tablist" aria-label="Case status filter">
             {["", "OPEN", "CLOSED", "ARCHIVED"].map((st) => (
               <button
                 key={st || "ALL"}
@@ -53,8 +53,7 @@ export function CasesView({
           </div>
           {canManage && (
             <button className="btn btn-primary btn-sm" onClick={() => setShowCreate(true)}>
-              <FolderPlus size={15} />
-              {t.newCaseBtn}
+              <Plus size={13} /> {t.newCaseBtn}
             </button>
           )}
         </div>
@@ -64,78 +63,63 @@ export function CasesView({
             <thead>
               <tr>
                 <th>Case Number</th>
-                <th>Title & Summary</th>
+                <th>Title &amp; Summary</th>
                 <th>Lead Officer</th>
                 <th>Status</th>
-                <th>Created</th>
+                <th>Opened</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {visibleCases.length === 0 ? (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: "center", padding: 28, color: "#64748b" }}>
+                  <td colSpan={6} style={{ textAlign: "center", padding: 32, color: "var(--ink-muted)" }}>
                     {t.noCasesYet}
                   </td>
                 </tr>
               ) : (
                 visibleCases.map((c) => (
                   <tr key={c.id}>
-                    <td className="mono" style={{ fontWeight: 700 }}>
+                    <td className="mono" style={{ fontWeight: 600 }}>
                       {c.caseNumber}
                     </td>
                     <td>
-                      <strong>{c.title}</strong>
+                      <div style={{ fontWeight: 600 }}>{c.title}</div>
                       {c.description && (
-                        <div style={{ fontSize: "0.78rem", color: "#64748b", marginTop: 2 }}>
+                        <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
                           {c.description}
                         </div>
                       )}
                     </td>
                     <td>{c.createdByName}</td>
                     <td>
-                      <span
-                        className={`badge ${
-                          c.status === "OPEN"
-                            ? "badge-ok"
-                            : c.status === "CLOSED"
-                            ? "badge-amber"
-                            : "badge-slate"
-                        }`}
-                      >
+                      <span className={`tag ${c.status === "OPEN" ? "tag-ok" : ""}`}>
                         {c.status}
                       </span>
                     </td>
-                    <td>{new Date(c.createdAt).toLocaleDateString()}</td>
+                    <td className="mono">{new Date(c.createdAt).toLocaleDateString()}</td>
                     <td>
-                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                         <button
                           className="btn btn-secondary btn-sm"
                           onClick={() => onOpenEvidenceForCase(c.id)}
                         >
-                          <Eye size={13} /> Evidence
+                          Exhibits
                         </button>
                         {canManage && c.status === "OPEN" && (
                           <button
                             className="btn btn-primary btn-sm"
                             onClick={() => onOpenIntakeForCase(c.id)}
                           >
-                            <Plus size={13} /> Add Evidence
+                            Register evidence
                           </button>
                         )}
                         {canManage && (
                           <select
+                            className="control-select"
                             aria-label="Case status"
                             value={c.status}
                             onChange={(e) => onChangeStatus(c.id, e.target.value)}
-                            style={{
-                              fontSize: "0.77rem",
-                              padding: "4px 7px",
-                              borderRadius: 6,
-                              background: "#080f1f",
-                              color: "#e2e8f0",
-                              border: "1px solid rgba(148,163,184,0.28)",
-                            }}
                           >
                             <option value="OPEN">OPEN</option>
                             <option value="CLOSED">CLOSED</option>
@@ -157,30 +141,32 @@ export function CasesView({
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>Register Investigation Case</h2>
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowCreate(false)}>
-                ✕
+              <button className="btn btn-ghost btn-sm" onClick={() => setShowCreate(false)}>
+                Close
               </button>
             </div>
             <form onSubmit={submitCreate}>
               <div className="modal-body">
-                {error && <div className="banner-error">{error}</div>}
+                {error && <div className="error-inline">{error}</div>}
                 <div className="field">
-                  <label>Case Title *</label>
+                  <label htmlFor="case-title">Case title *</label>
                   <input
+                    id="case-title"
                     required
                     minLength={3}
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="e.g. Mobile Money Phishing & SIM-Swap Ring — Douala"
+                    placeholder="Mobile Money SIM-Swap Investigation — Douala"
                   />
                 </div>
                 <div className="field">
-                  <label>Investigation Summary & Legal Context</label>
+                  <label htmlFor="case-desc">Investigation summary</label>
                   <textarea
+                    id="case-desc"
                     rows={3}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Offense reference under Cameroon Law No. 2010/012, warrant details, unit..."
+                    placeholder="Legal reference under Law No. 2010/012, warrant details, unit..."
                   />
                 </div>
               </div>
@@ -193,7 +179,7 @@ export function CasesView({
                   Cancel
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving ? "Creating..." : "Create Case"}
+                  {saving ? "Creating..." : "Create case"}
                 </button>
               </div>
             </form>

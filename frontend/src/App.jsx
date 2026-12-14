@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  ShieldCheck,
   Briefcase,
   HardDrive,
   Users,
   LogOut,
   Activity,
   ArrowRightLeft,
-  Zap,
+  ShieldAlert,
   Scale,
 } from "lucide-react";
 import { api, getSavedToken, saveToken } from "./api.js";
@@ -149,8 +148,8 @@ export function App() {
 
   if (booting) {
     return (
-      <div style={{ padding: 50, textAlign: "center", color: "#67e8f9", fontFamily: "var(--mono)" }}>
-        INITIALIZING CRYPTOGRAPHIC VAULT...
+      <div style={{ padding: 48, fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--ink-muted)" }}>
+        Loading ledger session...
       </div>
     );
   }
@@ -184,23 +183,21 @@ export function App() {
   return (
     <div className="app-layout">
       <aside className="sidebar">
-        <div className="sidebar-brand">
-          <span className="brand-icon">
-            <ShieldCheck size={20} />
-          </span>
-          <div>
-            <h2>{t.appTitle}</h2>
-            <span>ISO/IEC 27037 Vault</span>
+        <div className="sidebar-head">
+          <div className="wordmark">
+            <span className="wordmark-dot" />
+            {t.appTitle}
           </div>
+          <div className="sidebar-sub">ISO/IEC 27037 Archive</div>
         </div>
 
-        <nav className="nav-list">
+        <nav className="nav-list" aria-label="Primary navigation">
           <button
             className={`nav-btn ${tab === "audit" ? "active" : ""}`}
             onClick={() => setTab("audit")}
           >
             <span className="nav-btn-left">
-              <Activity size={17} /> {t.navAudit}
+              <Activity size={15} /> {t.navAudit}
             </span>
           </button>
 
@@ -209,7 +206,7 @@ export function App() {
             onClick={() => setTab("cases")}
           >
             <span className="nav-btn-left">
-              <Briefcase size={17} /> {t.navCases}
+              <Briefcase size={15} /> {t.navCases}
             </span>
           </button>
 
@@ -218,7 +215,7 @@ export function App() {
             onClick={() => setTab("evidence")}
           >
             <span className="nav-btn-left">
-              <HardDrive size={17} /> {t.navEvidence}
+              <HardDrive size={15} /> {t.navEvidence}
             </span>
           </button>
 
@@ -227,10 +224,10 @@ export function App() {
             onClick={() => setTab("handovers")}
           >
             <span className="nav-btn-left">
-              <ArrowRightLeft size={17} /> {t.navHandovers}
+              <ArrowRightLeft size={15} /> {t.navHandovers}
             </span>
             {pendingIncomingCount > 0 && (
-              <span className="nav-pill-count">{pendingIncomingCount}</span>
+              <span className="nav-count">{pendingIncomingCount}</span>
             )}
           </button>
 
@@ -239,17 +236,17 @@ export function App() {
             onClick={() => setTab("courtroom")}
           >
             <span className="nav-btn-left">
-              <Scale size={17} /> {t.navCourtroom}
+              <Scale size={15} /> {t.navCourtroom}
             </span>
           </button>
 
           {canUseAttackLab && (
             <button
-              className={`nav-btn nav-danger ${tab === "attacklab" ? "active" : ""}`}
+              className={`nav-btn ${tab === "attacklab" ? "active" : ""}`}
               onClick={() => setTab("attacklab")}
             >
               <span className="nav-btn-left">
-                <Zap size={17} /> {t.navAttackLab}
+                <ShieldAlert size={15} /> {t.navAttackLab}
               </span>
             </button>
           )}
@@ -260,19 +257,19 @@ export function App() {
               onClick={() => setTab("users")}
             >
               <span className="nav-btn-left">
-                <Users size={17} /> {t.navUsers}
+                <Users size={15} /> {t.navUsers}
               </span>
             </button>
           )}
         </nav>
 
         <div className="sidebar-footer">
-          <div className="user-chip">
+          <div className="user-meta">
             <strong>{user.fullName}</strong>
             <small>{user.role}</small>
           </div>
-          <button className="btn btn-danger-outline btn-sm" onClick={handleLogout}>
-            <LogOut size={14} /> {t.signOut}
+          <button className="btn btn-secondary btn-sm" onClick={handleLogout}>
+            <LogOut size={13} /> {t.signOut}
           </button>
         </div>
       </aside>
@@ -284,10 +281,7 @@ export function App() {
             <span>{t.standardBadge}</span>
           </div>
           <div className="topbar-actions">
-            <span className="live-dot">
-              <i /> SHA-256 • AES-256-GCM • MERKLE
-            </span>
-            <div className="lang-switch">
+            <div className="lang-switch" role="group" aria-label="Language">
               <button
                 type="button"
                 className={lang === "en" ? "active" : ""}
@@ -307,7 +301,7 @@ export function App() {
         </header>
 
         <main className="content-wrap">
-          {globalError && <div className="banner-error">{globalError}</div>}
+          {globalError && <div className="error-inline">{globalError}</div>}
 
           {tab === "audit" && (
             <AuditView

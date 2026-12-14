@@ -1,13 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-  ShieldCheck,
-  Lock,
-  Scale,
-  Cpu,
-  GitBranch,
-  FileKey2,
-  UserCheck,
-} from "lucide-react";
+import { Scale, ArrowRight } from "lucide-react";
 import { api } from "../api.js";
 
 const DEMO_ACCOUNTS = [
@@ -52,92 +44,54 @@ export function LoginView({ t, lang, setLang, onLogin, onOpenPublicVerifier }) {
 
   return (
     <div className="login-shell">
-      {/* Left Tactical Cyber-Forensic Hero */}
-      <div className="login-hero">
+      <section className="login-editorial">
         <div>
-          <div className="hero-badge">
-            <ShieldCheck size={14} /> {t.standardBadge}
-          </div>
-          <h1 className="hero-title">{t.loginHeading}</h1>
-          <p className="hero-desc">{t.loginSubheading}</p>
+          <div className="doc-eyebrow">{t.standardBadge}</div>
+          <h1 className="login-title">{t.loginHeading}</h1>
+          <p className="login-lead">{t.loginSubheading}</p>
 
-          <div className="hero-pillars">
-            <div className="pillar-card">
-              <strong>
-                <FileKey2 size={15} color="#22d3ee" /> AES-256-GCM Vault
-              </strong>
-              <span>
-                Single-pass streaming SHA-256/MD5 intake & authenticated disk encryption.
-              </span>
+          <dl className="spec-table">
+            <div className="spec-row">
+              <dt>Disk Vault</dt>
+              <dd>Single-pass SHA-256 &amp; MD5 streaming with AES-256-GCM authenticated storage.</dd>
             </div>
-            <div className="pillar-card">
-              <strong>
-                <GitBranch size={15} color="#34d399" /> HMAC-SHA256 Ledger
-              </strong>
-              <span>
-                Append-only PostgreSQL triggers + external-key cryptographic hash chaining.
-              </span>
+            <div className="spec-row">
+              <dt>Custody Ledger</dt>
+              <dd>Append-only PostgreSQL table enforced by triggers and external-key HMAC-SHA256 chaining.</dd>
             </div>
-            <div className="pillar-card">
-              <strong>
-                <Cpu size={15} color="#60a5fa" /> SHA-256 Merkle Tree
-              </strong>
-              <span>
-                Global cryptographic root across all exhibits with portable court proofs.
-              </span>
+            <div className="spec-row">
+              <dt>Handover Gate</dt>
+              <dd>Dual-party countersigned transfers verified against live vault integrity before release.</dd>
             </div>
-            <div className="pillar-card">
-              <strong>
-                <UserCheck size={15} color="#fbbf24" /> Dual-Party Handovers
-              </strong>
-              <span>
-                Recipient countersignature gated by live pre-transfer integrity checks.
-              </span>
+            <div className="spec-row">
+              <dt>Court Proof</dt>
+              <dd>SHA-256 Merkle root anchoring, portable JSON proof bundles, and printable PDF certificates.</dd>
             </div>
-          </div>
+          </dl>
 
           <button
             type="button"
             className="btn btn-secondary"
-            style={{
-              width: "100%",
-              padding: "12px 16px",
-              borderColor: "rgba(6, 182, 212, 0.45)",
-              color: "#67e8f9",
-            }}
             onClick={onOpenPublicVerifier}
           >
-            <Scale size={17} /> {t.openPublicVerifier}
+            <Scale size={15} /> {t.openPublicVerifier} <ArrowRight size={14} />
           </button>
         </div>
 
-        <div className="telemetry-strip">
-          <div>
-            ENGINE STATUS: <b>ONLINE • ZERO-TAMPER CRYPTOGRAPHIC MONITOR</b>
-          </div>
-          <div style={{ marginTop: 4 }}>
-            GLOBAL MERKLE ROOT:{" "}
-            <span style={{ color: "#67e8f9" }}>
-              {merkleInfo?.merkleRoot
-                ? `${merkleInfo.merkleRoot.slice(0, 32)}…`
-                : "COMPUTING…"}
-            </span>{" "}
-            ({merkleInfo?.exhibitCount ?? 0} sealed exhibits)
-          </div>
+        <div className="merkle-footer">
+          <div>GLOBAL MERKLE ROOT ({merkleInfo?.exhibitCount ?? 0} SEALED EXHIBITS)</div>
+          <strong>{merkleInfo?.merkleRoot || "—"}</strong>
         </div>
-      </div>
+      </section>
 
-      {/* Right Officer Authentication Card */}
-      <div className="login-panel-wrap">
-        <div className="login-card">
-          <div className="login-brand">
-            <div className="brand-mark">
-              <span className="brand-icon">
-                <ShieldCheck size={22} />
-              </span>
-              <span>{t.appTitle}</span>
+      <section className="login-form-pane">
+        <div className="login-form-inner">
+          <div className="login-form-header">
+            <div className="wordmark">
+              <span className="wordmark-dot" />
+              {t.appTitle}
             </div>
-            <div className="lang-switch">
+            <div className="lang-switch" role="group" aria-label="Language">
               <button
                 type="button"
                 className={lang === "en" ? "active" : ""}
@@ -155,12 +109,13 @@ export function LoginView({ t, lang, setLang, onLogin, onOpenPublicVerifier }) {
             </div>
           </div>
 
-          {error && <div className="banner-error">{error}</div>}
+          {error && <div className="error-inline">{error}</div>}
 
           <form onSubmit={handleSubmit}>
             <div className="field">
-              <label>{t.emailLabel}</label>
+              <label htmlFor="login-email">{t.emailLabel}</label>
               <input
+                id="login-email"
                 type="email"
                 required
                 value={email}
@@ -169,8 +124,9 @@ export function LoginView({ t, lang, setLang, onLogin, onOpenPublicVerifier }) {
               />
             </div>
             <div className="field">
-              <label>{t.passwordLabel}</label>
+              <label htmlFor="login-password">{t.passwordLabel}</label>
               <input
+                id="login-password"
                 type="password"
                 required
                 value={password}
@@ -180,22 +136,21 @@ export function LoginView({ t, lang, setLang, onLogin, onOpenPublicVerifier }) {
             <button
               type="submit"
               className="btn btn-primary"
-              style={{ width: "100%", padding: "11px" }}
+              style={{ width: "100%" }}
               disabled={loading}
             >
-              <Lock size={16} />
               {loading ? t.signingIn : t.signInBtn}
             </button>
           </form>
 
-          <div className="demo-profiles">
-            <div className="demo-profiles-label">{t.demoQuickFill}</div>
-            <div className="demo-grid">
+          <div className="demo-section">
+            <div className="demo-label">{t.demoQuickFill}</div>
+            <div className="demo-list">
               {DEMO_ACCOUNTS.map((acct) => (
                 <button
                   key={acct.role}
                   type="button"
-                  className="demo-pill"
+                  className="demo-item"
                   onClick={() => pickDemo(acct)}
                 >
                   <strong>{acct.role}</strong>
@@ -205,7 +160,7 @@ export function LoginView({ t, lang, setLang, onLogin, onOpenPublicVerifier }) {
             </div>
           </div>
         </div>
-      </div>
+      </section>
     </div>
   );
 }

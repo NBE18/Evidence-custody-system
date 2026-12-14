@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { UserPlus } from "lucide-react";
+import { Plus } from "lucide-react";
 
 const ROLES = ["ADMIN", "INVESTIGATOR", "ANALYST", "AUDITOR"];
 
@@ -30,11 +30,11 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
   }
 
   return (
-    <div className="card">
-      <div className="card-header">
-        <h3>{t.officersTitle}</h3>
+    <div className="panel">
+      <div className="panel-header">
+        <h2>{t.officersTitle}</h2>
         <button className="btn btn-primary btn-sm" onClick={() => setShowCreate(true)}>
-          <UserPlus size={14} /> {t.createOfficerBtn}
+          <Plus size={13} /> {t.createOfficerBtn}
         </button>
       </div>
 
@@ -42,10 +42,10 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
         <table>
           <thead>
             <tr>
-              <th>Full Name</th>
+              <th>Officer Name</th>
               <th>Email</th>
-              <th>Assigned Role</th>
-              <th>Account State</th>
+              <th>Role</th>
+              <th>Status</th>
               <th>Controls</th>
             </tr>
           </thead>
@@ -55,14 +55,14 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
               return (
                 <tr key={u.id}>
                   <td>
-                    <strong>{u.fullName}</strong> {isSelf && "(You)"}
+                    <strong>{u.fullName}</strong> {isSelf && <span style={{ color: "var(--ink-muted)" }}>(you)</span>}
                   </td>
-                  <td>{u.email}</td>
+                  <td className="mono">{u.email}</td>
                   <td>
-                    <span className="badge badge-blue">{u.role}</span>
+                    <span className="tag">{u.role}</span>
                   </td>
                   <td>
-                    <span className={`badge ${u.isActive ? "badge-ok" : "badge-danger"}`}>
+                    <span className={`tag ${u.isActive ? "tag-ok" : "tag-breach"}`}>
                       {u.isActive ? "ACTIVE" : "DISABLED"}
                     </span>
                   </td>
@@ -70,16 +70,10 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
                     {!isSelf && (
                       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                         <select
+                          className="control-select"
+                          aria-label={`Role for ${u.fullName}`}
                           value={u.role}
                           onChange={(e) => onUpdateUser(u.id, { role: e.target.value })}
-                          style={{
-                            padding: "4px 8px",
-                            borderRadius: 6,
-                            background: "#080f1f",
-                            color: "#e2e8f0",
-                            border: "1px solid rgba(148,163,184,0.28)",
-                            fontSize: "0.78rem",
-                          }}
                         >
                           {ROLES.map((r) => (
                             <option key={r} value={r}>
@@ -107,25 +101,25 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
         <div className="modal-backdrop" onClick={() => setShowCreate(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>Register Forensic Officer Account</h2>
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowCreate(false)}>
-                ✕
+              <h2>Register Forensic Officer</h2>
+              <button className="btn btn-ghost btn-sm" onClick={() => setShowCreate(false)}>
+                Close
               </button>
             </div>
             <form onSubmit={handleCreate}>
               <div className="modal-body">
-                {error && <div className="banner-error">{error}</div>}
+                {error && <div className="error-inline">{error}</div>}
                 <div className="field">
-                  <label>Full Name & Rank *</label>
+                  <label>Full name &amp; rank *</label>
                   <input
                     required
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    placeholder="e.g. Inspector Tabi Emmanuel"
+                    placeholder="Inspector Tabi Emmanuel"
                   />
                 </div>
                 <div className="field">
-                  <label>Official Email *</label>
+                  <label>Official email *</label>
                   <input
                     type="email"
                     required
@@ -135,7 +129,7 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
                   />
                 </div>
                 <div className="field">
-                  <label>Initial Password (min 10 chars) *</label>
+                  <label>Initial password (min 10 characters) *</label>
                   <input
                     type="password"
                     required
@@ -145,7 +139,7 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
                   />
                 </div>
                 <div className="field">
-                  <label>Role *</label>
+                  <label>Assigned role *</label>
                   <select value={role} onChange={(e) => setRole(e.target.value)}>
                     {ROLES.map((r) => (
                       <option key={r} value={r}>
@@ -164,7 +158,7 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
                   Cancel
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving ? "Saving..." : "Create Account"}
+                  {saving ? "Saving..." : "Create officer"}
                 </button>
               </div>
             </form>

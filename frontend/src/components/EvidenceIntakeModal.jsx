@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { UploadCloud } from "lucide-react";
 
 export function EvidenceIntakeModal({ cases, defaultCaseId, onClose, onUploaded }) {
   const openCases = cases.filter((c) => c.status === "OPEN");
@@ -18,11 +17,11 @@ export function EvidenceIntakeModal({ cases, defaultCaseId, onClose, onUploaded 
   async function handleSubmit(e) {
     e.preventDefault();
     if (!file) {
-      setError("Please select an evidence file (disk image, dump, document, media).");
+      setError("Select an evidence file to hash and encrypt.");
       return;
     }
     if (!caseId) {
-      setError("Please select an open case first.");
+      setError("Select an open case first.");
       return;
     }
     setError("");
@@ -48,24 +47,24 @@ export function EvidenceIntakeModal({ cases, defaultCaseId, onClose, onUploaded 
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>ISO/IEC 27037 Digital Evidence Intake & AES-256-GCM Seal</h2>
-          <button className="btn btn-secondary btn-sm" onClick={onClose}>
-            ✕
+          <h2>Register Digital Evidence (ISO/IEC 27037 Intake)</h2>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}>
+            Close
           </button>
         </div>
 
         <form onSubmit={handleSubmit}>
           <div className="modal-body">
-            {error && <div className="banner-error">{error}</div>}
+            {error && <div className="error-inline">{error}</div>}
 
             {openCases.length === 0 ? (
-              <div className="banner-error">
-                No OPEN cases exist. Create or reopen an investigation case first.
+              <div className="error-inline">
+                No open cases exist. Create or reopen a case before registering evidence.
               </div>
             ) : (
               <>
                 <div className="field">
-                  <label>Investigation Case *</label>
+                  <label>Investigation case *</label>
                   <select
                     required
                     value={caseId}
@@ -80,7 +79,7 @@ export function EvidenceIntakeModal({ cases, defaultCaseId, onClose, onUploaded 
                 </div>
 
                 <div className="field">
-                  <label>Evidence File (Stream-hashed SHA-256/MD5 & Encrypted AES-256-GCM) *</label>
+                  <label>Evidence file (stream-hashed SHA-256/MD5 &amp; encrypted AES-256-GCM) *</label>
                   <input
                     type="file"
                     required
@@ -89,28 +88,28 @@ export function EvidenceIntakeModal({ cases, defaultCaseId, onClose, onUploaded 
                 </div>
 
                 <div className="field">
-                  <label>Evidence Description *</label>
+                  <label>Exhibit description *</label>
                   <input
                     required
                     minLength={3}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="e.g. Suspect Android WhatsApp SQLite DB / USB dd image"
+                    placeholder="Suspect Android WhatsApp database / USB dd image"
                   />
                 </div>
 
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                   <div className="field">
-                    <label>Collection Place *</label>
+                    <label>Collection place *</label>
                     <input
                       required
                       value={collectionPlace}
                       onChange={(e) => setCollectionPlace(e.target.value)}
-                      placeholder="e.g. Akwa, Douala"
+                      placeholder="Akwa, Douala"
                     />
                   </div>
                   <div className="field">
-                    <label>Collection Method *</label>
+                    <label>Acquisition method *</label>
                     <input
                       required
                       value={collectionMethod}
@@ -120,21 +119,21 @@ export function EvidenceIntakeModal({ cases, defaultCaseId, onClose, onUploaded 
                 </div>
 
                 <div className="field">
-                  <label>Source Device Identification (Make / Model / Serial / IMEI)</label>
+                  <label>Source device (make / model / IMEI / serial)</label>
                   <input
                     value={deviceInfo}
                     onChange={(e) => setDeviceInfo(e.target.value)}
-                    placeholder="e.g. Samsung SM-A546B | IMEI 354891029384712"
+                    placeholder="Samsung SM-A546B · IMEI 354891029384712"
                   />
                 </div>
 
                 <div className="field">
-                  <label>Forensic Acquisition Notes (Write-Blocker / Network Isolation)</label>
+                  <label>Acquisition notes</label>
                   <textarea
                     rows={2}
                     value={acquisitionNotes}
                     onChange={(e) => setAcquisitionNotes(e.target.value)}
-                    placeholder="e.g. Device placed in Faraday bag; Tableau hardware write-blocker verified."
+                    placeholder="Faraday isolation; hardware write-blocker verified."
                   />
                 </div>
               </>
@@ -150,8 +149,7 @@ export function EvidenceIntakeModal({ cases, defaultCaseId, onClose, onUploaded 
               className="btn btn-primary"
               disabled={uploading || openCases.length === 0}
             >
-              <UploadCloud size={15} />
-              {uploading ? "Hashing & Encrypting..." : "Compute SHA-256 & Seal in Vault"}
+              {uploading ? "Hashing & sealing..." : "Hash & seal exhibit"}
             </button>
           </div>
         </form>
