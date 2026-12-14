@@ -11,5 +11,23 @@ services:
     volumes:
       - db_data:/var/lib/postgresql/data
 
+  app:
+    build: .
+    container_name: custody_app
+    depends_on:
+      - db
+    environment:
+      PORT: 4000
+      DATABASE_URL: postgres://custody_app:change_me_app_password@db:5432/custody
+      CHAIN_HMAC_KEY: 9c4f18e7a2b503d6e819f4c27a5b30d8f6e1c4a92b7d05e38f1a6c4d9b2e7051
+      FILE_ENCRYPTION_KEY: 4a8e21c7f5b930d46e18a2c97f3b50d1e8c4a6297b0d53e1f8a2c64d9b7e3015
+      JWT_SECRET: 7f2c9a4e8b1d6035c9e2f7a4b8d1063e5c9a2f4b7d8e1036a5c9f2e4b7d8013a
+      CORS_ORIGIN: http://localhost:4000
+    ports:
+      - "4000:4000"
+    volumes:
+      - evidence_vault:/app/backend/storage
+
 volumes:
   db_data:
+  evidence_vault:

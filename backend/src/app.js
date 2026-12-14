@@ -1,5 +1,8 @@
 import cors from "cors";
 import express from "express";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
 import { authenticate, HttpError } from "./middleware/auth.js";
 import { createLoginRateLimiter, securityHeaders } from "./middleware/security.js";
 import { authRoutes } from "./routes/auth.js";
@@ -65,6 +68,17 @@ export function createApp({
         authenticate: auth,
       })
     );
+  }
+
+  const frontendDist = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../../frontend/dist"
+  );
+  if (fs.existsSync(path.join(frontendDist, "index.html"))) {
+    app.use(express.static(frontendDist));
+    app.get(/^(?!\/api).*/, (req, res) => {
+      res.sendFile(path.join(frontendDist, "index.html"));
+    });
   }
 
   app.use((req, res) => res.status(404).json({ error: "Not found" }));
