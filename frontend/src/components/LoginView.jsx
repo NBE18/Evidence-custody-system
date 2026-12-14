@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Scale, ArrowRight } from "lucide-react";
+import { Scale, ArrowRight, Eye, EyeOff, Copy, Check, ShieldCheck } from "lucide-react";
 import { api } from "../api.js";
+
+const DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== "false";
 
 const DEMO_ACCOUNTS = [
   { role: "INVESTIGATOR", name: "Inspector Njume Brian", email: "investigator@cyber.cm" },
@@ -8,29 +10,6 @@ const DEMO_ACCOUNTS = [
   { role: "AUDITOR", name: "Judicial Auditor Mbah", email: "auditor@cyber.cm" },
   { role: "ADMIN", name: "Commissaire Admin", email: "admin@cyber.cm" },
 ];
-
-function GoogleMark() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-      <path
-        fill="#4285F4"
-        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3h3.88c2.27-2.09 3.54-5.17 3.54-8.87Z"
-      />
-      <path
-        fill="#34A853"
-        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.09A12 12 0 0 0 12 24Z"
-      />
-      <path
-        fill="#FBBC05"
-        d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.29V6.62H1.29a12 12 0 0 0 0 10.76l3.99-3.09Z"
-      />
-      <path
-        fill="#EA4335"
-        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.62l3.99 3.09c.95-2.85 3.6-4.96 6.72-4.96Z"
-      />
-    </svg>
-  );
-}
 
 export function LoginView({
   t,
@@ -41,23 +20,26 @@ export function LoginView({
   onGoogleLogin,
   onOpenPublicVerifier,
 }) {
-  const [mode, setMode] = useState("signin"); // "signin" | "signup"
+  const [mode, setMode] = useState("signin"); // "signin" | "request"
   const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("investigator@cyber.cm");
-  const [password, setPassword] = useState("CyberDefense2026!");
+  const [email, setEmail] = useState(DEMO_MODE ? "investigator@cyber.cm" : "");
+  const [password, setPassword] = useState(DEMO_MODE ? "CyberDefense2026!" : "");
+  const [showPassword, setShowPassword] = useState(false);
   const [role, setRole] = useState("INVESTIGATOR");
   const [error, setError] = useState("");
+  const [infoNotice, setInfoNotice] = useState("");
   const [loading, setLoading] = useState(false);
 
   const [merkleInfo, setMerkleInfo] = useState(null);
+  const [copiedRoot, setCopiedRoot] = useState(false);
   const [authConfig, setAuthConfig] = useState({
     googleClientId: null,
     googleSandboxEnabled: true,
     configReachable: true,
   });
-  const [showGoogleModal, setShowGoogleModal] = useState(false);
-  const [showCustomGoogle, setShowCustomGoogle] = useState(false);
-  const [googleError, setGoogleError] = useState("");
+  const [showSsoModal, setShowSsoModal] = useState(false);
+  const [showCustomSso, setShowCustomSso] = useState(false);
+  const [ssoError, setSsoError] = useState("");
   const [sandboxName, setSandboxName] = useState("NJUME BRIAN EPIE");
   const [sandboxEmail, setSandboxEmail] = useState("briannjume94@gmail.com");
 
@@ -77,7 +59,7 @@ export function LoginView({
       );
   }, []);
 
-  // Load real Google Identity Services SDK whenever GOOGLE_CLIENT_ID is configured
+  // Load Google Identity Services when GOOGLE_CLIENT_ID is configured for Institutional SSO
   useEffect(() => {
     if (!authConfig.googleClientId || !gsiContainerRef.current) return;
 
@@ -101,7 +83,7 @@ export function LoginView({
         theme: "outline",
         size: "large",
         width: 356,
-        text: mode === "signup" ? "signup_with" : "signin_with",
+        text: "continue_with",
         shape: "rectangular",
       });
     }
@@ -122,6 +104,7 @@ export function LoginView({
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
+    setInfoNotice("");
     setLoading(true);
     try {
       if (mode === "signin") {
@@ -136,29 +119,29 @@ export function LoginView({
     }
   }
 
-  async function signInWithGoogleAccount(accountEmail, accountName) {
-    setGoogleError("");
+  async function signInWithSsoAccount(accountEmail, accountName) {
+    setSsoError("");
     setError("");
     setLoading(true);
     try {
       await onGoogleLogin({ sandboxEmail: accountEmail, sandboxName: accountName });
-      setShowGoogleModal(false);
+      setShowSsoModal(false);
     } catch (err) {
       if (err.status === 404) {
-        setGoogleError(
-          "Your backend server is still running an older session. Stop npm start (Ctrl+C) and run npm start again."
+        setSsoError(
+          "Restart the backend server (Ctrl+C, then npm start) to activate the SSO endpoint."
         );
       } else {
-        setGoogleError(err.message);
+        setSsoError(err.message);
       }
     } finally {
       setLoading(false);
     }
   }
 
-  async function handleSandboxGoogleSubmit(e) {
+  async function handleSandboxSsoSubmit(e) {
     e.preventDefault();
-    await signInWithGoogleAccount(sandboxEmail, sandboxName);
+    await signInWithSsoAccount(sandboxEmail, sandboxName);
   }
 
   function pickDemo(acct) {
@@ -166,71 +149,54 @@ export function LoginView({
     setEmail(acct.email);
     setPassword("CyberDefense2026!");
     setError("");
+    setInfoNotice("");
   }
 
   function switchMode(next) {
     setMode(next);
     setError("");
-    if (next === "signup") {
+    setInfoNotice("");
+    if (next === "request") {
       setEmail("");
       setPassword("");
-    } else {
+    } else if (DEMO_MODE) {
       setEmail("investigator@cyber.cm");
       setPassword("CyberDefense2026!");
     }
   }
 
+  function handleForgotPassword() {
+    setError("");
+    setInfoNotice(
+      lang === "fr"
+        ? "Pour des raisons d'audit ISO/IEC 27037, contactez le Commissaire ou l'Administrateur système pour réinitialiser votre mot de passe."
+        : "Per ISO/IEC 27037 audit policy, contact your Commissaire or System Admin to issue an audited credential reset."
+    );
+  }
+
+  function handleCopyMerkle() {
+    if (!merkleInfo?.merkleRoot) return;
+    navigator.clipboard?.writeText(merkleInfo.merkleRoot);
+    setCopiedRoot(true);
+    setTimeout(() => setCopiedRoot(false), 1500);
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  const merkleTimestamp = merkleInfo?.computedAt
+    ? new Date(merkleInfo.computedAt).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })
+    : null;
+
   return (
     <div className="login-shell">
-      {/* Left Archival Editorial Column (clean paper canvas) */}
+      {/* Left Archival Editorial Column */}
       <section className="login-editorial">
         <div>
-          <div className="doc-eyebrow">{t.standardBadge}</div>
-          <h1 className="login-title">{t.loginHeading}</h1>
-          <p className="login-lead">{t.loginSubheading}</p>
-
-          <dl className="spec-table">
-            <div className="spec-row">
-              <dt>Disk Vault</dt>
-              <dd>Single-pass SHA-256 &amp; MD5 streaming with AES-256-GCM authenticated storage.</dd>
-            </div>
-            <div className="spec-row">
-              <dt>Custody Ledger</dt>
-              <dd>Append-only PostgreSQL table enforced by triggers and external-key HMAC-SHA256 chaining.</dd>
-            </div>
-            <div className="spec-row">
-              <dt>Handover Gate</dt>
-              <dd>Dual-party countersigned transfers verified against live vault integrity before release.</dd>
-            </div>
-            <div className="spec-row">
-              <dt>Court Proof</dt>
-              <dd>SHA-256 Merkle root anchoring, portable JSON proof bundles, and printable PDF certificates.</dd>
-            </div>
-          </dl>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={onOpenPublicVerifier}
-          >
-            <Scale size={15} /> {t.openPublicVerifier} <ArrowRight size={14} />
-          </button>
-        </div>
-
-        <div className="merkle-footer">
-          <div>GLOBAL MERKLE ROOT ({merkleInfo?.exhibitCount ?? 0} SEALED EXHIBITS)</div>
-          <strong>{merkleInfo?.merkleRoot || "—"}</strong>
-        </div>
-      </section>
-
-      {/* Right Column ONLY: Courtroom Architectural Photograph Background + Sign-In / Sign-Up Sheet */}
-      <section className="login-form-pane">
-        <div className="login-form-inner">
-          <div className="login-form-header">
-            <div className="wordmark">
-              <span className="wordmark-dot" />
-              {t.appTitle}
-            </div>
+          <div className="editorial-topbar">
+            <div className="doc-eyebrow">{t.standardBadge}</div>
             <div className="lang-switch" role="group" aria-label="Language">
               <button
                 type="button"
@@ -249,6 +215,90 @@ export function LoginView({
             </div>
           </div>
 
+          <h1 className="login-title">{t.loginHeading}</h1>
+          <p className="login-lead">{t.loginSubheading}</p>
+
+          <dl className="spec-table">
+            <div className="spec-row">
+              <dt>Disk Vault</dt>
+              <dd>
+                Single-pass SHA-256 / SHA-512 streaming with AES-256-GCM authenticated storage
+                (legacy MD5 retained solely for cross-tool forensic compatibility).
+              </dd>
+            </div>
+            <div className="spec-row">
+              <dt>Custody Ledger</dt>
+              <dd>
+                Append-only PostgreSQL table enforced by triggers and external-key HMAC-SHA-256
+                chaining.
+              </dd>
+            </div>
+            <div className="spec-row">
+              <dt>Handover Gate</dt>
+              <dd>
+                Dual-party countersigned transfers verified against live vault integrity before
+                release.
+              </dd>
+            </div>
+            <div className="spec-row">
+              <dt>Court Proof</dt>
+              <dd>
+                SHA-256 Merkle root anchoring, portable JSON proof bundles, and printable PDF
+                certificates.
+              </dd>
+            </div>
+          </dl>
+
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={onOpenPublicVerifier}
+          >
+            <Scale size={15} /> {t.openPublicVerifier} <ArrowRight size={14} />
+          </button>
+        </div>
+
+        <div className="merkle-footer">
+          <div className="merkle-footer-top">
+            <span className="merkle-status-meta">
+              <span className="status-dot-ok" aria-hidden="true" />
+              Global Merkle Root · Verified · {merkleInfo?.exhibitCount ?? 0} Sealed Exhibits
+            </span>
+            {merkleTimestamp && (
+              <span className="mono" style={{ fontSize: 10.5 }}>
+                Checked {merkleTimestamp}
+              </span>
+            )}
+          </div>
+          <div className="merkle-footer-hash-row">
+            <strong>{merkleInfo?.merkleRoot || "—"}</strong>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ height: 24, padding: "0 8px", fontSize: 11 }}
+              disabled={!merkleInfo?.merkleRoot}
+              onClick={handleCopyMerkle}
+            >
+              {copiedRoot ? <Check size={12} /> : <Copy size={12} />}
+              {copiedRoot ? "Copied" : "Copy"}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Right Column ONLY: Courtroom Architectural Photograph + Auth Sheet */}
+      <section className="login-form-pane">
+        <div className="login-form-inner">
+          <div className="login-form-header">
+            <div className="wordmark">
+              <span className="wordmark-dot" />
+              {t.appTitle}
+            </div>
+            <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-muted)" }}>
+              {lang === "fr" ? "ACCÈS OFFICIER" : "OFFICER GATEWAY"}
+            </span>
+          </div>
+
           <div className="auth-tabs" role="tablist" aria-label="Authentication mode">
             <button
               type="button"
@@ -262,18 +312,31 @@ export function LoginView({
             <button
               type="button"
               role="tab"
-              aria-selected={mode === "signup"}
-              className={mode === "signup" ? "active" : ""}
-              onClick={() => switchMode("signup")}
+              aria-selected={mode === "request"}
+              className={mode === "request" ? "active" : ""}
+              onClick={() => switchMode("request")}
             >
-              {lang === "fr" ? "Inscription" : "Sign up"}
+              {lang === "fr" ? "Demander l'accès" : "Request Access"}
             </button>
           </div>
 
           {error && <div className="error-inline">{error}</div>}
+          {infoNotice && (
+            <div className="access-review-note" role="status">
+              {infoNotice}
+            </div>
+          )}
+
+          {mode === "request" && (
+            <div className="access-review-note">
+              {lang === "fr"
+                ? "Les comptes officiers sont soumis à la supervision du Commissaire / Administrateur (rôle Admin attribué exclusivement en interne)."
+                : "New officer credentials are logged for Commissaire / Admin oversight. Administrative privileges can only be granted internally."}
+            </div>
+          )}
 
           <form onSubmit={handleSubmit}>
-            {mode === "signup" && (
+            {mode === "request" && (
               <>
                 <div className="field">
                   <label htmlFor="signup-name">
@@ -291,7 +354,7 @@ export function LoginView({
                 </div>
                 <div className="field">
                   <label htmlFor="signup-role">
-                    {lang === "fr" ? "Rôle forensique" : "Forensic role"}
+                    {lang === "fr" ? "Rôle demandé" : "Requested forensic role"}
                   </label>
                   <select
                     id="signup-role"
@@ -319,16 +382,37 @@ export function LoginView({
             </div>
 
             <div className="field">
-              <label htmlFor="login-password">{t.passwordLabel}</label>
-              <input
-                id="login-password"
-                type="password"
-                required
-                minLength={mode === "signup" ? 10 : 1}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={mode === "signup" ? "Minimum 10 characters" : ""}
-              />
+              <div className="field-label-row">
+                <label htmlFor="login-password">{t.passwordLabel}</label>
+                {mode === "signin" && (
+                  <button
+                    type="button"
+                    className="link-subtle"
+                    onClick={handleForgotPassword}
+                  >
+                    {lang === "fr" ? "Mot de passe oublié ?" : "Forgot password?"}
+                  </button>
+                )}
+              </div>
+              <div className="password-input-wrap">
+                <input
+                  id="login-password"
+                  type={showPassword ? "text" : "password"}
+                  required
+                  minLength={mode === "request" ? 10 : 1}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={mode === "request" ? "Minimum 10 characters" : ""}
+                />
+                <button
+                  type="button"
+                  className="password-toggle-btn"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                >
+                  {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
             </div>
 
             <button
@@ -342,8 +426,8 @@ export function LoginView({
                 : mode === "signin"
                 ? t.signInBtn
                 : lang === "fr"
-                ? "Créer le compte"
-                : "Create officer account"}
+                ? "Soumettre la demande d'accès"
+                : "Submit Access Request"}
             </button>
           </form>
 
@@ -356,64 +440,71 @@ export function LoginView({
               type="button"
               className="btn-google"
               disabled={loading}
-              onClick={() => setShowGoogleModal(true)}
+              onClick={() => setShowSsoModal(true)}
             >
-              <GoogleMark />
-              {mode === "signup"
-                ? lang === "fr"
-                  ? "S'inscrire avec Google"
-                  : "Sign up with Google"
-                : lang === "fr"
-                ? "Continuer avec Google"
-                : "Continue with Google"}
+              <ShieldCheck size={16} />
+              {lang === "fr"
+                ? "Continuer avec SSO institutionnel"
+                : "Continue with Institutional SSO"}
             </button>
           )}
 
-          {mode === "signin" && (
+          {DEMO_MODE && mode === "signin" && (
             <div className="demo-section">
-              <div className="demo-label">{t.demoQuickFill}</div>
+              <div className="demo-header-row">
+                <span className="demo-label">{t.demoQuickFill}</span>
+                <span className="sandbox-pill">SANDBOX</span>
+              </div>
+              <div className="demo-helper">{t.demoHelper}</div>
               <div className="demo-list">
-                {DEMO_ACCOUNTS.map((acct) => (
-                  <button
-                    key={acct.role}
-                    type="button"
-                    className="demo-item"
-                    onClick={() => pickDemo(acct)}
-                  >
-                    <strong>{acct.role}</strong>
-                    <span>{acct.name}</span>
-                  </button>
-                ))}
+                {DEMO_ACCOUNTS.map((acct) => {
+                  const isSelected = normalizedEmail === acct.email.toLowerCase();
+                  return (
+                    <button
+                      key={acct.role}
+                      type="button"
+                      className={`demo-item ${isSelected ? "active" : ""}`}
+                      aria-pressed={isSelected}
+                      onClick={() => pickDemo(acct)}
+                    >
+                      <strong>{acct.role}</strong>
+                      <span>{acct.name}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
+
+          <div className="audit-notice">{t.auditNotice}</div>
         </div>
       </section>
 
-      {/* Google Account Picker Modal */}
-      {showGoogleModal && (
-        <div className="modal-backdrop" onClick={() => setShowGoogleModal(false)}>
+      {/* Institutional SSO (Google Workspace OAuth) Modal */}
+      {showSsoModal && (
+        <div className="modal-backdrop" onClick={() => setShowSsoModal(false)}>
           <div className="modal" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2 style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                <GoogleMark /> {lang === "fr" ? "Choisir un compte Google" : "Choose an account"}
+                <ShieldCheck size={16} />{" "}
+                {lang === "fr" ? "SSO Institutionnel (Google)" : "Institutional SSO (Google)"}
               </h2>
               <button
                 className="btn btn-ghost btn-sm"
-                onClick={() => setShowGoogleModal(false)}
+                onClick={() => setShowSsoModal(false)}
               >
                 Close
               </button>
             </div>
             <div className="modal-body">
-              {googleError && <div className="error-inline">{googleError}</div>}
+              {ssoError && <div className="error-inline">{ssoError}</div>}
 
-              {!showCustomGoogle ? (
+              {!showCustomSso ? (
                 <>
                   <p style={{ margin: "0 0 14px", fontSize: 12.5, color: "var(--ink-muted)" }}>
                     {lang === "fr"
-                      ? "Pour accéder au coffre DECCS"
-                      : "to continue to DECCS Forensic Ledger"}
+                      ? "Sélectionnez votre compte fédéré pour accéder au coffre DECCS."
+                      : "Select a federated officer identity to authenticate with DECCS."}
                   </p>
 
                   <button
@@ -421,7 +512,7 @@ export function LoginView({
                     className="google-account-row"
                     disabled={loading}
                     onClick={() =>
-                      signInWithGoogleAccount("briannjume94@gmail.com", "NJUME BRIAN EPIE")
+                      signInWithSsoAccount("briannjume94@gmail.com", "NJUME BRIAN EPIE")
                     }
                   >
                     <span className="google-avatar">NB</span>
@@ -437,13 +528,13 @@ export function LoginView({
                     type="button"
                     className="btn btn-secondary"
                     style={{ width: "100%" }}
-                    onClick={() => setShowCustomGoogle(true)}
+                    onClick={() => setShowCustomSso(true)}
                   >
-                    {lang === "fr" ? "Utiliser un autre compte" : "Use another account"}
+                    {lang === "fr" ? "Utiliser un autre compte" : "Use another institutional account"}
                   </button>
                 </>
               ) : (
-                <form onSubmit={handleSandboxGoogleSubmit}>
+                <form onSubmit={handleSandboxSsoSubmit}>
                   <div className="field">
                     <label>{lang === "fr" ? "Nom complet" : "Full name"}</label>
                     <input
@@ -453,7 +544,7 @@ export function LoginView({
                     />
                   </div>
                   <div className="field">
-                    <label>{lang === "fr" ? "Adresse Gmail / Google" : "Google email"}</label>
+                    <label>{lang === "fr" ? "Adresse courriel SSO" : "Federated email"}</label>
                     <input
                       type="email"
                       required
@@ -465,7 +556,7 @@ export function LoginView({
                     <button
                       type="button"
                       className="btn btn-secondary"
-                      onClick={() => setShowCustomGoogle(false)}
+                      onClick={() => setShowCustomSso(false)}
                     >
                       Back
                     </button>
@@ -475,7 +566,7 @@ export function LoginView({
                       style={{ flex: 1 }}
                       disabled={loading}
                     >
-                      {loading ? "Signing in..." : "Continue"}
+                      {loading ? "Authenticating..." : "Continue"}
                     </button>
                   </div>
                 </form>

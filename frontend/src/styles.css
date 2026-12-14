@@ -16,7 +16,7 @@
   --border-strong: #b8b4a8;
 
   --ink-primary: #111315;
-  --ink-muted: #5c6168;
+  --ink-muted: #454a52;
 
   --accent: #c83e1b;
   --accent-hover: #a73113;
@@ -252,16 +252,27 @@ textarea {
 .login-shell {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 1.15fr 0.85fr;
+  grid-template-columns: 1fr 1fr;
   background: var(--bg-canvas);
 }
 
 .login-editorial {
-  padding: 48px 56px;
+  padding: 40px 52px;
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.editorial-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-8);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border);
 }
 
 .doc-eyebrow {
@@ -271,17 +282,18 @@ textarea {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ink-muted);
-  margin-bottom: var(--space-4);
+  margin: 0;
 }
 
 .login-title {
   margin: 0 0 var(--space-4);
-  font-size: 36px;
-  line-height: 1.12;
+  font-size: 38px;
+  line-height: 1.1;
   font-weight: 700;
   letter-spacing: -0.025em;
   color: var(--ink-primary);
-  max-width: 16ch;
+  max-width: 17ch;
+  text-wrap: balance;
 }
 
 .login-lead {
@@ -289,22 +301,24 @@ textarea {
   font-size: 15px;
   line-height: 1.6;
   color: var(--ink-muted);
-  max-width: 54ch;
+  max-width: 56ch;
+  text-wrap: balance;
 }
 
 .spec-table {
   border-top: 1px solid var(--ink-primary);
   margin-bottom: var(--space-8);
-  max-width: 560px;
+  width: 100%;
+  max-width: 660px;
 }
 
 .spec-row {
   display: grid;
-  grid-template-columns: 160px 1fr;
+  grid-template-columns: 152px 1fr;
   gap: var(--space-4);
-  padding: 11px 0;
+  padding: 12px 0;
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 .spec-row dt {
@@ -312,7 +326,7 @@ textarea {
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   color: var(--ink-muted);
 }
 
@@ -329,10 +343,53 @@ textarea {
   color: var(--ink-muted);
 }
 
+.merkle-footer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+
+.merkle-status-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.status-dot-ok {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-ok);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.merkle-footer-hash-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 8px 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
 .merkle-footer strong {
   color: var(--ink-primary);
   font-weight: 600;
+  font-size: 11.5px;
   word-break: break-all;
+  line-height: 1.45;
+  flex: 1;
 }
 
 .login-form-pane {
@@ -501,9 +558,17 @@ textarea {
 }
 
 .demo-section {
-  margin-top: var(--space-6);
-  padding-top: var(--space-5);
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
   border-top: 1px solid var(--border);
+}
+
+.demo-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: 3px;
 }
 
 .demo-label {
@@ -512,6 +577,24 @@ textarea {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
+  color: var(--ink-muted);
+}
+
+.sandbox-pill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-canvas);
+  color: var(--ink-muted);
+}
+
+.demo-helper {
+  font-size: 11.5px;
   color: var(--ink-muted);
   margin-bottom: var(--space-2);
 }
@@ -537,6 +620,11 @@ textarea {
   background: var(--bg-surface);
 }
 
+.demo-item.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .demo-item strong {
   display: block;
   font-family: var(--font-mono);
@@ -544,10 +632,97 @@ textarea {
   color: var(--ink-primary);
 }
 
+.demo-item.active strong {
+  color: var(--accent);
+}
+
 .demo-item span {
   display: block;
   font-size: 12px;
   color: var(--ink-muted);
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+
+.field-label-row label {
+  margin-bottom: 0;
+}
+
+.link-subtle {
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  transition: color var(--t-fast);
+}
+
+.link-subtle:hover {
+  color: var(--accent);
+}
+
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-input-wrap input {
+  padding-right: 36px;
+}
+
+.password-toggle-btn {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: color var(--t-fast), background var(--t-fast);
+}
+
+.password-toggle-btn:hover {
+  color: var(--ink-primary);
+  background: var(--bg-canvas);
+}
+
+.access-review-note {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--ink-primary);
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  margin-bottom: var(--space-4);
+}
+
+.audit-notice {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  text-align: center;
+  line-height: 1.4;
 }
 
 /* ==========================================================================

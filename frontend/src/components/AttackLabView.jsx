@@ -159,7 +159,7 @@ export function AttackLabView({ evidenceList, onMutated, onInspectEvidence }) {
               </div>
 
               <div className={`layer-cell ${verification.layers.chain.valid ? "ok" : "bad"}`}>
-                <strong>Layer 2 · HMAC-SHA256 Hash Chain</strong>
+                <strong>Layer 2 · HMAC-SHA-256 Hash Chain</strong>
                 <div>
                   {verification.layers.chain.valid
                     ? `Intact — all ${verification.layers.chain.totalEntries} entries valid`
