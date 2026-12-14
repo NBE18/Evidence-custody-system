@@ -52,9 +52,12 @@ export function LoginView({
   const [merkleInfo, setMerkleInfo] = useState(null);
   const [authConfig, setAuthConfig] = useState({
     googleClientId: null,
-    googleSandboxEnabled: false,
+    googleSandboxEnabled: true,
+    configReachable: true,
   });
   const [showGoogleModal, setShowGoogleModal] = useState(false);
+  const [showCustomGoogle, setShowCustomGoogle] = useState(false);
+  const [googleError, setGoogleError] = useState("");
   const [sandboxName, setSandboxName] = useState("NJUME BRIAN EPIE");
   const [sandboxEmail, setSandboxEmail] = useState("briannjume94@gmail.com");
 
@@ -62,7 +65,16 @@ export function LoginView({
 
   useEffect(() => {
     api.getPublicMerkleRoot().then(setMerkleInfo).catch(() => {});
-    api.getAuthConfig().then(setAuthConfig).catch(() => {});
+    api
+      .getAuthConfig()
+      .then((cfg) => setAuthConfig({ ...cfg, configReachable: true }))
+      .catch(() =>
+        setAuthConfig({
+          googleClientId: null,
+          googleSandboxEnabled: true,
+          configReachable: false,
+        })
+      );
   }, []);
 
   // Load real Google Identity Services SDK whenever GOOGLE_CLIENT_ID is configured
@@ -124,18 +136,29 @@ export function LoginView({
     }
   }
 
-  async function handleSandboxGoogleSubmit(e) {
-    e.preventDefault();
+  async function signInWithGoogleAccount(accountEmail, accountName) {
+    setGoogleError("");
     setError("");
     setLoading(true);
     try {
-      await onGoogleLogin({ sandboxEmail, sandboxName });
+      await onGoogleLogin({ sandboxEmail: accountEmail, sandboxName: accountName });
       setShowGoogleModal(false);
     } catch (err) {
-      setError(err.message);
+      if (err.status === 404) {
+        setGoogleError(
+          "Your backend server is still running an older session. Stop npm start (Ctrl+C) and run npm start again."
+        );
+      } else {
+        setGoogleError(err.message);
+      }
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleSandboxGoogleSubmit(e) {
+    e.preventDefault();
+    await signInWithGoogleAccount(sandboxEmail, sandboxName);
   }
 
   function pickDemo(acct) {
@@ -367,13 +390,13 @@ export function LoginView({
         </div>
       </section>
 
-      {/* Google OAuth Modal (Local Demo Sign-In + Real Google Client ID Setup Guide) */}
+      {/* Google Account Picker Modal */}
       {showGoogleModal && (
         <div className="modal-backdrop" onClick={() => setShowGoogleModal(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+          <div className="modal" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2 style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                <GoogleMark /> Sign in with Google
+                <GoogleMark /> {lang === "fr" ? "Choisir un compte Google" : "Choose an account"}
               </h2>
               <button
                 className="btn btn-ghost btn-sm"
@@ -383,51 +406,79 @@ export function LoginView({
               </button>
             </div>
             <div className="modal-body">
-              {authConfig.googleSandboxEnabled ? (
+              {googleError && <div className="error-inline">{googleError}</div>}
+
+              {!showCustomGoogle ? (
                 <>
-                  <p style={{ margin: "0 0 14px", fontSize: 13, color: "var(--ink-muted)" }}>
-                    Local Google OAuth test mode is active because{" "}
-                    <code className="mono">GOOGLE_CLIENT_ID</code> is not yet set in{" "}
-                    <code className="mono">backend/.env</code>. Sign in below to test the Google
-                    account provisioning flow, or add your free Google Cloud OAuth Web Client ID to
-                    switch to live Google Sign-In.
+                  <p style={{ margin: "0 0 14px", fontSize: 12.5, color: "var(--ink-muted)" }}>
+                    {lang === "fr"
+                      ? "Pour accéder au coffre DECCS"
+                      : "to continue to DECCS Forensic Ledger"}
                   </p>
-                  <form onSubmit={handleSandboxGoogleSubmit}>
-                    <div className="field">
-                      <label>Google account name</label>
-                      <input
-                        required
-                        value={sandboxName}
-                        onChange={(e) => setSandboxName(e.target.value)}
-                      />
+
+                  <button
+                    type="button"
+                    className="google-account-row"
+                    disabled={loading}
+                    onClick={() =>
+                      signInWithGoogleAccount("briannjume94@gmail.com", "NJUME BRIAN EPIE")
+                    }
+                  >
+                    <span className="google-avatar">NB</span>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>NJUME BRIAN EPIE</div>
+                      <div className="mono" style={{ color: "var(--ink-muted)" }}>
+                        briannjume94@gmail.com
+                      </div>
                     </div>
-                    <div className="field">
-                      <label>Google email address</label>
-                      <input
-                        type="email"
-                        required
-                        value={sandboxEmail}
-                        onChange={(e) => setSandboxEmail(e.target.value)}
-                      />
-                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ width: "100%" }}
+                    onClick={() => setShowCustomGoogle(true)}
+                  >
+                    {lang === "fr" ? "Utiliser un autre compte" : "Use another account"}
+                  </button>
+                </>
+              ) : (
+                <form onSubmit={handleSandboxGoogleSubmit}>
+                  <div className="field">
+                    <label>{lang === "fr" ? "Nom complet" : "Full name"}</label>
+                    <input
+                      required
+                      value={sandboxName}
+                      onChange={(e) => setSandboxName(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>{lang === "fr" ? "Adresse Gmail / Google" : "Google email"}</label>
+                    <input
+                      type="email"
+                      required
+                      value={sandboxEmail}
+                      onChange={(e) => setSandboxEmail(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => setShowCustomGoogle(false)}
+                    >
+                      Back
+                    </button>
                     <button
                       type="submit"
                       className="btn btn-primary"
-                      style={{ width: "100%" }}
+                      style={{ flex: 1 }}
                       disabled={loading}
                     >
-                      {loading ? "Signing in..." : "Continue with this Google account"}
+                      {loading ? "Signing in..." : "Continue"}
                     </button>
-                  </form>
-                </>
-              ) : (
-                <p style={{ margin: 0, fontSize: 13, color: "var(--ink-muted)" }}>
-                  Add your free OAuth 2.0 Web Client ID to{" "}
-                  <code className="mono">backend/.env</code> as{" "}
-                  <code className="mono">GOOGLE_CLIENT_ID=...</code> and add{" "}
-                  <code className="mono">http://localhost:4000</code> as an Authorized JavaScript
-                  Origin in Google Cloud Console to enable live Google Sign-In.
-                </p>
+                  </div>
+                </form>
               )}
             </div>
           </div>
