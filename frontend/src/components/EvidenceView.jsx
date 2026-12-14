@@ -30,7 +30,9 @@ export function EvidenceView({
             style={{
               padding: "6px 10px",
               borderRadius: 7,
-              border: "1px solid #cbd5e1",
+              background: "#080f1f",
+              color: "#e2e8f0",
+              border: "1px solid rgba(148,163,184,0.28)",
               fontSize: "0.83rem",
             }}
           >

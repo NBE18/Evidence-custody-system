@@ -39,6 +39,35 @@ export async function createEmbeddedPostgres(dataDir = undefined) {
       "-- gen_random_uuid() is built into PostgreSQL 16"
     );
     await db.exec(adaptedSchema);
+  } else {
+    // Auto-migrate existing local vaults to include dual-party handovers table
+    const handoverCheck = await db.query(
+      "SELECT to_regclass('public.custody_handovers') AS exists"
+    );
+    if (!handoverCheck.rows[0]?.exists) {
+      await db.exec(`
+        DO $$ BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'handover_status') THEN
+            CREATE TYPE handover_status AS ENUM ('PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED');
+          END IF;
+        END $$;
+        CREATE TABLE custody_handovers (
+          id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          evidence_id       TEXT            NOT NULL REFERENCES evidence(id),
+          from_user_id      UUID            NOT NULL REFERENCES users(id),
+          to_user_id        UUID            NOT NULL REFERENCES users(id),
+          handover_code     TEXT            NOT NULL,
+          reason            TEXT            NOT NULL,
+          proposed_status   evidence_status NOT NULL,
+          status            handover_status NOT NULL DEFAULT 'PENDING',
+          rejection_reason  TEXT,
+          created_at        BIGINT          NOT NULL,
+          resolved_at       BIGINT
+        );
+        CREATE INDEX IF NOT EXISTS idx_handovers_recipient ON custody_handovers (to_user_id, status);
+        GRANT SELECT, INSERT, UPDATE ON custody_handovers TO custody_app;
+      `);
+    }
   }
 
   // Serialize pooled transactions via a simple promise mutex so BEGIN/COMMIT

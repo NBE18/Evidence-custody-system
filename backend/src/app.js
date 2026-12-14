@@ -10,6 +10,9 @@ import { userRoutes } from "./routes/users.js";
 import { caseRoutes } from "./routes/cases.js";
 import { evidenceRoutes } from "./routes/evidence.js";
 import { auditRoutes } from "./routes/audit.js";
+import { publicRoutes } from "./routes/public.js";
+import { handoverRoutes } from "./routes/handovers.js";
+import { simulationRoutes } from "./routes/simulation.js";
 
 /**
  * Builds the Express app. Repositories are passed in, so tests can use
@@ -19,6 +22,8 @@ export function createApp({
   userRepo,
   caseRepo,
   evidenceRepo = null,
+  handoverRepo = null,
+  adminPool = null,
   storageDir = null,
   fileEncryptionKey = null,
   chainHmacKey = null,
@@ -68,6 +73,38 @@ export function createApp({
         authenticate: auth,
       })
     );
+    app.use(
+      "/api/public",
+      publicRoutes({
+        evidenceRepo,
+        storageDir,
+        fileEncryptionKey,
+        chainHmacKey,
+      })
+    );
+    app.use(
+      "/api/simulation",
+      simulationRoutes({
+        evidenceRepo,
+        storageDir,
+        adminPool,
+        authenticate: auth,
+      })
+    );
+    if (handoverRepo) {
+      app.use(
+        "/api/handovers",
+        handoverRoutes({
+          handoverRepo,
+          evidenceRepo,
+          userRepo,
+          storageDir,
+          fileEncryptionKey,
+          chainHmacKey,
+          authenticate: auth,
+        })
+      );
+    }
   }
 
   const frontendDist = path.resolve(

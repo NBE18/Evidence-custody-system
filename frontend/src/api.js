@@ -9,10 +9,15 @@ export function saveToken(token) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
-async function request(path, { method = "GET", body, isFormData = false } = {}) {
+async function request(
+  path,
+  { method = "GET", body, isFormData = false, auth = true } = {}
+) {
   const headers = {};
-  const token = getSavedToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (auth) {
+    const token = getSavedToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
   if (body && !isFormData) headers["Content-Type"] = "application/json";
 
   const res = await fetch(path, {
@@ -66,11 +71,18 @@ async function downloadAuthenticatedBlob(path, fallbackFilename) {
 
 export const api = {
   login: (email, password) =>
-    request("/api/auth/login", { method: "POST", body: { email, password } }),
+    request("/api/auth/login", { method: "POST", body: { email, password }, auth: false }),
   me: () => request("/api/auth/me"),
 
+  // Public zero-login courtroom verifier
+  getPublicMerkleRoot: () => request("/api/public/merkle-root", { auth: false }),
+  publicVerifyExhibit: (payload) =>
+    request("/api/public/verify", { method: "POST", body: payload, auth: false }),
+
+  // System-wide cryptographic audit
   getAuditOverview: () => request("/api/audit/overview"),
 
+  // Cases
   listCases: (status) =>
     request(`/api/cases${status ? `?status=${encodeURIComponent(status)}` : ""}`),
   createCase: (payload) =>
@@ -78,6 +90,7 @@ export const api = {
   updateCaseStatus: (id, status) =>
     request(`/api/cases/${id}/status`, { method: "PATCH", body: { status } }),
 
+  // Evidence vault & custody chain
   listEvidence: ({ caseId, status } = {}) => {
     const params = new URLSearchParams();
     if (caseId) params.set("caseId", caseId);
@@ -108,12 +121,44 @@ export const api = {
       `/api/evidence/${encodeURIComponent(id)}/report.pdf`,
       `ChainOfCustody_${id}.pdf`
     ),
+  downloadProofBundle: (id) =>
+    downloadAuthenticatedBlob(
+      `/api/evidence/${encodeURIComponent(id)}/proof-bundle.json`,
+      `ForensicProof_${id}.deccs.json`
+    ),
   downloadOriginalEvidence: (id, filename) =>
     downloadAuthenticatedBlob(
       `/api/evidence/${encodeURIComponent(id)}/download`,
       filename || `${id}.bin`
     ),
 
+  // Dual-party custody handovers
+  listHandovers: (status) =>
+    request(`/api/handovers${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  initiateHandover: (payload) =>
+    request("/api/handovers", { method: "POST", body: payload }),
+  acceptHandover: (id) =>
+    request(`/api/handovers/${encodeURIComponent(id)}/accept`, { method: "POST" }),
+  rejectHandover: (id, reason) =>
+    request(`/api/handovers/${encodeURIComponent(id)}/reject`, {
+      method: "POST",
+      body: { reason },
+    }),
+
+  // Interactive Red-Team Attack Simulator
+  getSimulationStatus: (id) =>
+    request(`/api/simulation/status/${encodeURIComponent(id)}`),
+  launchSimulatedAttack: (id, type) =>
+    request(`/api/simulation/attack/${encodeURIComponent(id)}`, {
+      method: "POST",
+      body: { type },
+    }),
+  restoreSimulation: (id) =>
+    request(`/api/simulation/restore/${encodeURIComponent(id)}`, {
+      method: "POST",
+    }),
+
+  // Officers & Roles
   listCustodians: () => request("/api/users/custodians"),
   listUsers: () => request("/api/users"),
   createUser: (payload) =>

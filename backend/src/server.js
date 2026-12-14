@@ -3,15 +3,23 @@ import { createPool } from "./db/pool.js";
 import { createUserRepo } from "./repositories/userRepo.js";
 import { createCaseRepo } from "./repositories/caseRepo.js";
 import { createEvidenceRepo } from "./repositories/evidenceRepo.js";
+import { createHandoverRepo } from "./repositories/handoverRepo.js";
 import { createApp } from "./app.js";
 
 const config = loadConfig();
 const pool = await createPool(config.databaseUrl);
+const adminPool = config.databaseUrl.startsWith("pglite://")
+  ? pool
+  : process.env.ADMIN_DATABASE_URL
+  ? await createPool(process.env.ADMIN_DATABASE_URL)
+  : pool;
 
 const app = createApp({
   userRepo: createUserRepo(pool),
   caseRepo: createCaseRepo(pool),
   evidenceRepo: createEvidenceRepo(pool),
+  handoverRepo: createHandoverRepo(pool),
+  adminPool,
   storageDir: config.storageDir,
   fileEncryptionKey: config.fileEncryptionKey,
   chainHmacKey: config.chainHmacKey,
@@ -21,5 +29,5 @@ const app = createApp({
 });
 
 app.listen(config.port, () => {
-  console.log(`API running on http://localhost:${config.port}`);
+  console.log(`DECCS Forensic Command Center running on http://localhost:${config.port}`);
 });

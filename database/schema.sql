@@ -116,6 +116,27 @@ CREATE TABLE chain_anchors (
 );
 
 -- ---------------------------------------------------------------
+-- Dual-party custody handovers (ISO/IEC 27037 countersignature)
+-- ---------------------------------------------------------------
+CREATE TYPE handover_status AS ENUM ('PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED');
+
+CREATE TABLE custody_handovers (
+    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    evidence_id       TEXT            NOT NULL REFERENCES evidence(id),
+    from_user_id      UUID            NOT NULL REFERENCES users(id),
+    to_user_id        UUID            NOT NULL REFERENCES users(id),
+    handover_code     TEXT            NOT NULL,
+    reason            TEXT            NOT NULL,
+    proposed_status   evidence_status NOT NULL,
+    status            handover_status NOT NULL DEFAULT 'PENDING',
+    rejection_reason  TEXT,
+    created_at        BIGINT          NOT NULL,
+    resolved_at       BIGINT
+);
+
+CREATE INDEX idx_handovers_recipient ON custody_handovers (to_user_id, status);
+
+-- ---------------------------------------------------------------
 -- Application database user: may read and insert, never edit/delete
 -- the log.
 -- ---------------------------------------------------------------
@@ -127,7 +148,7 @@ BEGIN
 END
 $$;
 
-GRANT SELECT, INSERT, UPDATE ON users, cases, evidence TO custody_app;
+GRANT SELECT, INSERT, UPDATE ON users, cases, evidence, custody_handovers TO custody_app;
 GRANT SELECT, INSERT ON custody_log, chain_anchors TO custody_app;
 REVOKE UPDATE, DELETE, TRUNCATE ON custody_log, chain_anchors FROM custody_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO custody_app;

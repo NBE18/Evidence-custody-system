@@ -14,6 +14,7 @@ import {
   sealEvidenceStream,
 } from "../services/encryptedStorage.js";
 import { verifyEvidenceIntegrity } from "../services/integrityService.js";
+import { buildMerkleTree } from "../services/merkleTree.js";
 import {
   buildCustodyReportPdf,
   generateEvidenceQr,
@@ -376,6 +377,73 @@ export function evidenceRoutes({
       `attachment; filename="ChainOfCustody_${evidence.id}.pdf"`
     );
     res.send(pdfBuffer);
+  });
+
+  // GET /api/evidence/:id/proof-bundle.json -> portable cryptographic court proof + Merkle inclusion proof
+  router.get("/:id/proof-bundle.json", async (req, res) => {
+    const evidence = await evidenceRepo.findById(req.params.id);
+    if (!evidence) throw new HttpError(404, "Evidence not found");
+
+    const { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
+    const verification = await verifyEvidenceIntegrity({
+      evidence,
+      logs,
+      latestAnchor,
+      storageDir,
+      fileEncryptionKey,
+      chainHmacKey,
+    });
+
+    const all = await evidenceRepo.list();
+    const sorted = [...all].sort((a, b) => a.id.localeCompare(b.id));
+    const leaves = [];
+    for (const ev of sorted) {
+      const { latestAnchor: anch } = await evidenceRepo.getChainAndAnchor(ev.id);
+      leaves.push(`${ev.id}:${ev.sha256}:${anch?.entryHash || "0".repeat(64)}`);
+    }
+    const tree = buildMerkleTree(leaves);
+    const leafIndex = sorted.findIndex((e) => e.id === evidence.id);
+
+    const bundle = {
+      schemaVersion: "DECCS-PROOF-1.0",
+      standard: "ISO/IEC 27037 & Cameroon Law No. 2010/012",
+      exportedAt: Date.now(),
+      exportedBy: { id: req.user.id, fullName: req.user.fullName, role: req.user.role },
+      evidence: {
+        id: evidence.id,
+        caseNumber: evidence.caseNumber,
+        caseTitle: evidence.caseTitle,
+        originalFilename: evidence.originalFilename,
+        sizeBytes: evidence.sizeBytes,
+        sha256: evidence.sha256,
+        md5: evidence.md5,
+        encryptedSha256: evidence.encryptedSha256,
+        collectedByName: evidence.collectedByName,
+        collectedAt: evidence.collectedAt,
+        collectionPlace: evidence.collectionPlace,
+        collectionMethod: evidence.collectionMethod,
+        deviceInfo: evidence.deviceInfo,
+        currentHolderName: evidence.currentHolderName,
+        status: evidence.status,
+      },
+      integrityVerification: verification,
+      merkleProof: {
+        globalMerkleRoot: tree.root,
+        exhibitCount: sorted.length,
+        leafIndex,
+        leafPreimage: leaves[leafIndex],
+        proofPath: tree.getProof(leafIndex),
+      },
+      latestAnchor,
+      custodyChain: logs,
+    };
+
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="ForensicProof_${evidence.id}.deccs.json"`
+    );
+    res.send(JSON.stringify(bundle, null, 2));
   });
 
   return router;

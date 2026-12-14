@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { verifyEvidenceIntegrity } from "../services/integrityService.js";
+import { buildMerkleTree } from "../services/merkleTree.js";
 
 export function auditRoutes({
   evidenceRepo,
@@ -52,10 +53,19 @@ export function auditRoutes({
       });
     }
 
+    const sortedForMerkle = [...evidenceList].sort((a, b) => a.id.localeCompare(b.id));
+    const merkleLeaves = [];
+    for (const item of sortedForMerkle) {
+      const { latestAnchor } = await evidenceRepo.getChainAndAnchor(item.id);
+      merkleLeaves.push(`${item.id}:${item.sha256}:${latestAnchor?.entryHash || "0".repeat(64)}`);
+    }
+    const merkleTree = buildMerkleTree(merkleLeaves);
+
     const tamperedItems = results.filter((r) => !r.overallValid);
 
     res.json({
       auditedAt: Date.now(),
+      merkleRoot: merkleTree.root,
       totals: {
         cases: cases.length,
         openCases: cases.filter((c) => c.status === "OPEN").length,

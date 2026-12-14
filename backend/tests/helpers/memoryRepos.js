@@ -222,3 +222,69 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
     },
   };
 }
+
+
+export function memoryHandoverRepo(userRepo, evidenceRepo) {
+  const handovers = new Map();
+
+  async function enrich(h) {
+    if (!h) return null;
+    const ev = await evidenceRepo.findById(h.evidenceId);
+    const fu = await userRepo.findById(h.fromUserId);
+    const tu = await userRepo.findById(h.toUserId);
+    return {
+      ...h,
+      originalFilename: ev?.originalFilename,
+      caseId: ev?.caseId,
+      caseNumber: ev?.caseNumber,
+      fromUserName: fu?.fullName,
+      fromUserRole: fu?.role,
+      toUserName: tu?.fullName,
+      toUserRole: tu?.role,
+    };
+  }
+
+  return {
+    async create({ evidenceId, fromUserId, toUserId, reason, proposedStatus }) {
+      const h = {
+        id: crypto.randomUUID(),
+        evidenceId,
+        fromUserId,
+        toUserId,
+        handoverCode: `HND-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+        reason,
+        proposedStatus,
+        status: "PENDING",
+        rejectionReason: null,
+        createdAt: Date.now(),
+        resolvedAt: null,
+      };
+      handovers.set(h.id, h);
+      return enrich(h);
+    },
+    async findById(id) {
+      return enrich(handovers.get(id));
+    },
+    async list({ userId = null, status = null } = {}) {
+      const filtered = [...handovers.values()].filter(
+        (h) =>
+          (!userId || h.fromUserId === userId || h.toUserId === userId) &&
+          (!status || h.status === status)
+      );
+      return Promise.all(filtered.map(enrich));
+    },
+    async hasPendingForEvidence(evidenceId) {
+      return [...handovers.values()].some(
+        (h) => h.evidenceId === evidenceId && h.status === "PENDING"
+      );
+    },
+    async resolve(id, status, rejectionReason = null) {
+      const h = handovers.get(id);
+      if (!h) return null;
+      h.status = status;
+      h.rejectionReason = rejectionReason;
+      h.resolvedAt = Date.now();
+      return enrich(h);
+    },
+  };
+}

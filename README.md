@@ -14,6 +14,12 @@ Tamper-evident digital forensics vault and custody ledger aligned with **ISO/IEC
    - **Layer 3 (Append-Only PostgreSQL Trigger & Chain Anchors):** `custody_log` revokes `UPDATE`/`DELETE` from `custody_app`, blocks mutations via a PL/pgSQL trigger even for the table owner, cross-checks `evidence.sha256` against Genesis Block `#1`, and records checkpoints in `chain_anchors`.
 4. **Court-Ready ISO/IEC 27037 PDF Certificates, QR Tags & Bilingual UI (EN / FR)**
    - One-click official Chain-of-Custody PDF export with embedded QR verification label, cryptographic fingerprints, custody timeline, and physical court signature blocks.
+5. **Zero-Login Public Courtroom Verifier & SHA-256 Merkle Tree Anchoring**
+   - Judges, magistrates, and defense counsel can drop any file into the public verifier (hashed 100% locally in-browser via WebCrypto `SHA-256`) to prove court admissibility and verify its Merkle Inclusion Proof against the Global Forensic Merkle Root — without police credentials.
+6. **Dual-Party Countersigned Custody Handovers (Pre-Transfer Integrity Gate)**
+   - Custodians initiate handovers with unique challenge codes (`HND-XXXXXX`); recipients must verify vault integrity and countersign receipt before custody transfers. Any tampered exhibit is automatically blocked (`HTTP 409`).
+7. **Interactive Red-Team Attack Lab & Portable Proof Bundles (`.deccs.json`)**
+   - Built-in live breach simulator lets authorized officers trigger Disk Bit-Flip, Insider DBA Log Forgery, and Stealth Hash Swap attacks in one click during a defense, watch the visual hash chain snap in real time, verify quarantine, and restore a clean snapshot instantly.
 
 ---
 

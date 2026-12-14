@@ -8,6 +8,9 @@ import {
   Microscope,
   Printer,
   RefreshCw,
+  FileCode2,
+  Link2,
+  Unlink,
 } from "lucide-react";
 import { api } from "../api.js";
 
@@ -40,12 +43,14 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
   const [recordInLog, setRecordInLog] = useState(false);
   const [custodians, setCustodians] = useState([]);
   const [actionMode, setActionMode] = useState(null); // "transfer" | "analyze" | null
+  const [transferMode, setTransferMode] = useState("dual"); // "dual" | "direct"
   const [toUserId, setToUserId] = useState("");
   const [reason, setReason] = useState("");
-  const [tool, setTool] = useState("Autopsy 4.21 / FTK Imager");
+  const [tool, setTool] = useState("Autopsy 4.21 / Cellebrite Physical Analyzer");
   const [findings, setFindings] = useState("");
   const [copiedKey, setCopiedKey] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function loadAll() {
@@ -90,8 +95,17 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
     e.preventDefault();
     setBusy(true);
     setError("");
+    setNotice("");
     try {
-      await api.transferEvidence(evidenceId, { toUserId, reason });
+      if (transferMode === "dual") {
+        const res = await api.initiateHandover({ evidenceId, toUserId, reason });
+        setNotice(
+          `Dual-party handover ${res.handover.handoverCode} sent to ${res.handover.toUserName}. Recipient must verify & countersign receipt.`
+        );
+      } else {
+        await api.transferEvidence(evidenceId, { toUserId, reason });
+        setNotice("Direct custody transfer sealed into HMAC chain.");
+      }
       setReason("");
       setActionMode(null);
       await loadAll();
@@ -107,10 +121,12 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
     e.preventDefault();
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       await api.analyzeEvidence(evidenceId, { tool, findings });
       setFindings("");
       setActionMode(null);
+      setNotice("Forensic analysis block sealed into custody chain.");
       await loadAll();
       onMutated();
     } catch (err) {
@@ -127,6 +143,15 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
       const refreshed = await api.getEvidence(evidenceId);
       setDossier(refreshed);
       onMutated();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleProofBundle() {
+    setError("");
+    try {
+      await api.downloadProofBundle(evidenceId);
     } catch (err) {
       setError(err.message);
     }
@@ -198,7 +223,7 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
               {ev ? `${ev.id} — ${ev.originalFilename}` : `Loading ${evidenceId}...`}
             </h2>
             {ev && (
-              <span style={{ fontSize: "0.78rem", color: "#64748b" }}>
+              <span style={{ fontSize: "0.78rem", color: "#67e8f9" }}>
                 {ev.caseNumber} • {ev.caseTitle}
               </span>
             )}
@@ -210,6 +235,11 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
 
         <div className="modal-body">
           {error && <div className="banner-error">{error}</div>}
+          {notice && (
+            <div className="banner banner-ok" style={{ marginBottom: 14 }}>
+              <span>{notice}</span>
+            </div>
+          )}
 
           {ev && (
             <>
@@ -221,11 +251,14 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                   flexWrap: "wrap",
                   marginBottom: 16,
                   paddingBottom: 14,
-                  borderBottom: "1px solid #e2e8f0",
+                  borderBottom: "1px solid rgba(148,163,184,0.16)",
                 }}
               >
                 <button className="btn btn-primary btn-sm" onClick={handlePdf}>
                   <FileText size={14} /> {t.exportPdfBtn}
+                </button>
+                <button className="btn btn-secondary btn-sm" onClick={handleProofBundle}>
+                  <FileCode2 size={14} /> {t.exportBundleBtn}
                 </button>
                 {canDownloadFile && (
                   <button
@@ -260,22 +293,60 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                 </button>
               </div>
 
-              {/* Inline Transfer Form */}
+              {/* Inline Transfer / Dual-Party Handover Form */}
               {actionMode === "transfer" && (
                 <form
                   onSubmit={handleTransfer}
                   style={{
-                    background: "#eff6ff",
-                    border: "1px solid #bfdbfe",
-                    borderRadius: 10,
-                    padding: 14,
+                    background: "rgba(6, 182, 212, 0.08)",
+                    border: "1px solid rgba(6, 182, 212, 0.35)",
+                    borderRadius: 11,
+                    padding: 15,
                     marginBottom: 16,
                   }}
                 >
-                  <strong style={{ display: "block", marginBottom: 10, fontSize: "0.88rem" }}>
-                    Custody Handover (Appends HMAC-Signed TRANSFERRED Block)
-                  </strong>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr auto", gap: 10, alignItems: "end" }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      marginBottom: 12,
+                      flexWrap: "wrap",
+                      gap: 8,
+                    }}
+                  >
+                    <strong style={{ fontSize: "0.88rem", color: "#67e8f9" }}>
+                      Custody Handover Protocol
+                    </strong>
+                    <div className="filter-tabs">
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${
+                          transferMode === "dual" ? "btn-primary" : "btn-secondary"
+                        }`}
+                        onClick={() => setTransferMode("dual")}
+                      >
+                        Dual-Party Countersign (ISO 27037)
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${
+                          transferMode === "direct" ? "btn-primary" : "btn-secondary"
+                        }`}
+                        onClick={() => setTransferMode("direct")}
+                      >
+                        Direct Immediate Transfer
+                      </button>
+                    </div>
+                  </div>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr 2fr auto",
+                      gap: 10,
+                      alignItems: "end",
+                    }}
+                  >
                     <div className="field" style={{ marginBottom: 0 }}>
                       <label>Recipient Custodian</label>
                       <select
@@ -297,7 +368,7 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                         minLength={3}
                         value={reason}
                         onChange={(e) => setReason(e.target.value)}
-                        placeholder="e.g. Handover to forensic lab for SQLite artifact carving"
+                        placeholder="e.g. Handover to forensic lab for SQLite timeline extraction"
                       />
                     </div>
                     <button
@@ -305,7 +376,11 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                       className="btn btn-primary"
                       disabled={busy || custodians.length === 0}
                     >
-                      {busy ? "Signing..." : "Seal Transfer"}
+                      {busy
+                        ? "Processing..."
+                        : transferMode === "dual"
+                        ? "Send Handover Request"
+                        : "Seal Direct Transfer"}
                     </button>
                   </div>
                 </form>
@@ -316,14 +391,21 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                 <form
                   onSubmit={handleAnalyze}
                   style={{
-                    background: "#f0fdf4",
-                    border: "1px solid #bbf7d0",
-                    borderRadius: 10,
-                    padding: 14,
+                    background: "rgba(16, 185, 129, 0.08)",
+                    border: "1px solid rgba(16, 185, 129, 0.35)",
+                    borderRadius: 11,
+                    padding: 15,
                     marginBottom: 16,
                   }}
                 >
-                  <strong style={{ display: "block", marginBottom: 10, fontSize: "0.88rem" }}>
+                  <strong
+                    style={{
+                      display: "block",
+                      marginBottom: 10,
+                      fontSize: "0.88rem",
+                      color: "#34d399",
+                    }}
+                  >
                     Log Forensic Examination (Appends HMAC-Signed ANALYZED Block)
                   </strong>
                   <div className="field">
@@ -364,18 +446,32 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                 >
                   <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                     {verification?.overallValid ? (
-                      <span className="badge badge-ok" style={{ fontSize: "0.82rem", padding: "5px 11px" }}>
+                      <span
+                        className="badge badge-ok"
+                        style={{ fontSize: "0.8rem", padding: "5px 12px" }}
+                      >
                         <ShieldCheck size={15} /> {t.intactBadge} — {verification.summary}
                       </span>
                     ) : verification ? (
-                      <span className="badge badge-danger" style={{ fontSize: "0.82rem", padding: "5px 11px" }}>
+                      <span
+                        className="badge badge-danger"
+                        style={{ fontSize: "0.8rem", padding: "5px 12px" }}
+                      >
                         <ShieldAlert size={15} /> {t.tamperedBadge} — {verification.summary}
                       </span>
                     ) : null}
                   </div>
 
                   <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                    <label style={{ fontSize: "0.78rem", color: "#475569", display: "flex", alignItems: "center", gap: 5 }}>
+                    <label
+                      style={{
+                        fontSize: "0.77rem",
+                        color: "#94a3b8",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 5,
+                      }}
+                    >
                       <input
                         type="checkbox"
                         checked={recordInLog}
@@ -470,11 +566,11 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
 
                 <div className="qr-box">
                   <img src={dossier.qrDataUrl} alt={`QR ${ev.id}`} />
-                  <div className="mono" style={{ fontWeight: 700 }}>
+                  <div className="mono" style={{ fontWeight: 800 }}>
                     {ev.id}
                   </div>
-                  <div style={{ fontSize: "0.7rem", color: "#64748b", marginTop: 2 }}>
-                    ISO/IEC 27037 Evidence Tag
+                  <div style={{ fontSize: "0.7rem", color: "#475569", marginTop: 2 }}>
+                    ISO/IEC 27037 Evidence Seal
                   </div>
                 </div>
               </div>
@@ -502,10 +598,37 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                 ))}
               </div>
 
-              {/* Chained Custody Timeline */}
-              <h3 style={{ margin: "0 0 10px", fontSize: "0.96rem" }}>
-                {t.custodyTimeline} ({logs.length} blocks)
+              {/* Visual Connected Cryptographic Chain Graph */}
+              <h3 style={{ margin: "0 0 10px", fontSize: "0.95rem", color: "#ffffff" }}>
+                {t.custodyTimeline} ({logs.length} sealed blocks)
               </h3>
+              <div className="chain-visual-strip">
+                <div className="chain-node genesis">
+                  <strong>GENESIS SEED</strong>
+                  <span>00000000…0000</span>
+                </div>
+                {logs.map((entry, idx) => {
+                  const isBroken = brokenLogId === entry.id;
+                  return (
+                    <div
+                      key={`graph-${entry.id}`}
+                      style={{ display: "flex", alignItems: "center" }}
+                    >
+                      <div className={`chain-connector ${isBroken ? "broken" : ""}`}>
+                        {isBroken ? <Unlink size={16} /> : <Link2 size={16} />}
+                      </div>
+                      <div className={`chain-node ${isBroken ? "broken" : ""}`}>
+                        <strong>
+                          #{idx + 1} {entry.action}
+                        </strong>
+                        <span>{entry.entryHash.slice(0, 14)}…</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Detailed Custody Blocks */}
               <div className="chain-list">
                 {logs.map((entry, index) => {
                   const isBroken = brokenLogId === entry.id;
@@ -516,7 +639,7 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                     >
                       <div className="chain-head">
                         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <span className="mono" style={{ fontWeight: 700 }}>
+                          <span className="mono" style={{ fontWeight: 700, color: "#67e8f9" }}>
                             Block #{index + 1} (DB ID #{entry.id})
                           </span>
                           <span className={`badge ${isBroken ? "badge-danger" : "badge-blue"}`}>
@@ -528,21 +651,21 @@ export function EvidenceDossierModal({ t, user, evidenceId, onClose, onMutated }
                             </span>
                           )}
                         </div>
-                        <span style={{ fontSize: "0.78rem", color: "#64748b" }}>
+                        <span style={{ fontSize: "0.77rem", color: "#94a3b8" }}>
                           {entry.userName} ({entry.userRole}) • {formatTs(entry.timestampMs)}
                         </span>
                       </div>
 
-                      <div style={{ fontSize: "0.82rem", color: "#1e293b", wordBreak: "break-word" }}>
+                      <div style={{ fontSize: "0.82rem", color: "#e2e8f0", wordBreak: "break-word" }}>
                         {prettyDetails(entry.details)}
                       </div>
 
                       <div className="chain-hashes">
                         <div title={entry.prevHash}>
-                          prev_hash: {entry.prevHash.slice(0, 28)}…
+                          prev_hash: {entry.prevHash.slice(0, 30)}…
                         </div>
                         <div title={entry.entryHash}>
-                          entry_hmac: {entry.entryHash.slice(0, 28)}…
+                          entry_hmac: {entry.entryHash.slice(0, 30)}…
                         </div>
                       </div>
                     </div>

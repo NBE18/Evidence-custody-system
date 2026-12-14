@@ -75,7 +75,9 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
                           style={{
                             padding: "4px 8px",
                             borderRadius: 6,
-                            border: "1px solid #cbd5e1",
+                            background: "#080f1f",
+                            color: "#e2e8f0",
+                            border: "1px solid rgba(148,163,184,0.28)",
                             fontSize: "0.78rem",
                           }}
                         >

@@ -6,6 +6,9 @@ import {
   Users,
   LogOut,
   Activity,
+  ArrowRightLeft,
+  Zap,
+  Scale,
 } from "lucide-react";
 import { api, getSavedToken, saveToken } from "./api.js";
 import { translations } from "./i18n.js";
@@ -13,6 +16,9 @@ import { LoginView } from "./components/LoginView.jsx";
 import { AuditView } from "./components/AuditView.jsx";
 import { CasesView } from "./components/CasesView.jsx";
 import { EvidenceView } from "./components/EvidenceView.jsx";
+import { HandoversView } from "./components/HandoversView.jsx";
+import { AttackLabView } from "./components/AttackLabView.jsx";
+import { CourtroomVerifierView } from "./components/CourtroomVerifierView.jsx";
 import { EvidenceIntakeModal } from "./components/EvidenceIntakeModal.jsx";
 import { EvidenceDossierModal } from "./components/EvidenceDossierModal.jsx";
 import { UsersView } from "./components/UsersView.jsx";
@@ -23,16 +29,18 @@ export function App() {
 
   const [user, setUser] = useState(null);
   const [booting, setBooting] = useState(true);
+  const [publicMode, setPublicMode] = useState(false);
   const [tab, setTab] = useState("audit");
 
   const [overview, setOverview] = useState(null);
   const [auditLoading, setAuditLoading] = useState(false);
   const [cases, setCases] = useState([]);
   const [evidenceList, setEvidenceList] = useState([]);
+  const [handovers, setHandovers] = useState([]);
   const [selectedCaseId, setSelectedCaseId] = useState("");
   const [usersList, setUsersList] = useState([]);
 
-  const [intakeCaseId, setIntakeCaseId] = useState(null); // null = closed, "" or uuid = open
+  const [intakeCaseId, setIntakeCaseId] = useState(null);
   const [activeEvidenceId, setActiveEvidenceId] = useState(null);
   const [globalError, setGlobalError] = useState("");
 
@@ -46,13 +54,15 @@ export function App() {
           api.getAuditOverview(),
           api.listCases(),
           api.listEvidence({ caseId: caseFilter || undefined }),
+          api.listHandovers(),
         ];
         if (currentUser.role === "ADMIN") tasks.push(api.listUsers());
 
-        const [auditRes, casesRes, evRes, usersRes] = await Promise.all(tasks);
+        const [auditRes, casesRes, evRes, handoversRes, usersRes] = await Promise.all(tasks);
         setOverview(auditRes);
         setCases(casesRes.cases);
         setEvidenceList(evRes.evidence);
+        setHandovers(handoversRes.handovers);
         if (usersRes) setUsersList(usersRes.users);
       } catch (err) {
         if (err.status === 401) {
@@ -88,6 +98,7 @@ export function App() {
     const res = await api.login(email, password);
     saveToken(res.token);
     setUser(res.user);
+    setPublicMode(false);
     setTab("audit");
     await refreshWorkspace(res.user, "");
   }
@@ -98,6 +109,7 @@ export function App() {
     setOverview(null);
     setCases([]);
     setEvidenceList([]);
+    setHandovers([]);
   }
 
   async function handleSelectCaseFilter(caseId) {
@@ -136,12 +148,38 @@ export function App() {
   }
 
   if (booting) {
-    return <div style={{ padding: 40, textAlign: "center" }}>Initializing Forensic Vault...</div>;
+    return (
+      <div style={{ padding: 50, textAlign: "center", color: "#67e8f9", fontFamily: "var(--mono)" }}>
+        INITIALIZING CRYPTOGRAPHIC VAULT...
+      </div>
+    );
   }
 
   if (!user) {
-    return <LoginView t={t} lang={lang} setLang={setLang} onLogin={handleLogin} />;
+    if (publicMode) {
+      return (
+        <CourtroomVerifierView
+          t={t}
+          standalone
+          onBackToLogin={() => setPublicMode(false)}
+        />
+      );
+    }
+    return (
+      <LoginView
+        t={t}
+        lang={lang}
+        setLang={setLang}
+        onLogin={handleLogin}
+        onOpenPublicVerifier={() => setPublicMode(true)}
+      />
+    );
   }
+
+  const pendingIncomingCount = handovers.filter(
+    (h) => h.status === "PENDING" && h.toUserId === user.id
+  ).length;
+  const canUseAttackLab = user.role === "ADMIN" || user.role === "INVESTIGATOR";
 
   return (
     <div className="app-layout">
@@ -161,26 +199,69 @@ export function App() {
             className={`nav-btn ${tab === "audit" ? "active" : ""}`}
             onClick={() => setTab("audit")}
           >
-            <Activity size={17} /> {t.navAudit}
+            <span className="nav-btn-left">
+              <Activity size={17} /> {t.navAudit}
+            </span>
           </button>
+
           <button
             className={`nav-btn ${tab === "cases" ? "active" : ""}`}
             onClick={() => setTab("cases")}
           >
-            <Briefcase size={17} /> {t.navCases}
+            <span className="nav-btn-left">
+              <Briefcase size={17} /> {t.navCases}
+            </span>
           </button>
+
           <button
             className={`nav-btn ${tab === "evidence" ? "active" : ""}`}
             onClick={() => setTab("evidence")}
           >
-            <HardDrive size={17} /> {t.navEvidence}
+            <span className="nav-btn-left">
+              <HardDrive size={17} /> {t.navEvidence}
+            </span>
           </button>
+
+          <button
+            className={`nav-btn ${tab === "handovers" ? "active" : ""}`}
+            onClick={() => setTab("handovers")}
+          >
+            <span className="nav-btn-left">
+              <ArrowRightLeft size={17} /> {t.navHandovers}
+            </span>
+            {pendingIncomingCount > 0 && (
+              <span className="nav-pill-count">{pendingIncomingCount}</span>
+            )}
+          </button>
+
+          <button
+            className={`nav-btn ${tab === "courtroom" ? "active" : ""}`}
+            onClick={() => setTab("courtroom")}
+          >
+            <span className="nav-btn-left">
+              <Scale size={17} /> {t.navCourtroom}
+            </span>
+          </button>
+
+          {canUseAttackLab && (
+            <button
+              className={`nav-btn nav-danger ${tab === "attacklab" ? "active" : ""}`}
+              onClick={() => setTab("attacklab")}
+            >
+              <span className="nav-btn-left">
+                <Zap size={17} /> {t.navAttackLab}
+              </span>
+            </button>
+          )}
+
           {user.role === "ADMIN" && (
             <button
               className={`nav-btn ${tab === "users" ? "active" : ""}`}
               onClick={() => setTab("users")}
             >
-              <Users size={17} /> {t.navUsers}
+              <span className="nav-btn-left">
+                <Users size={17} /> {t.navUsers}
+              </span>
             </button>
           )}
         </nav>
@@ -203,6 +284,9 @@ export function App() {
             <span>{t.standardBadge}</span>
           </div>
           <div className="topbar-actions">
+            <span className="live-dot">
+              <i /> SHA-256 • AES-256-GCM • MERKLE
+            </span>
             <div className="lang-switch">
               <button
                 type="button"
@@ -230,10 +314,13 @@ export function App() {
               t={t}
               user={user}
               overview={overview}
+              pendingIncomingCount={pendingIncomingCount}
               loading={auditLoading}
               onRunAudit={() => refreshWorkspace(user)}
               onInspectEvidence={(id) => setActiveEvidenceId(id)}
               onOpenIntake={() => setIntakeCaseId("")}
+              onGoToHandovers={() => setTab("handovers")}
+              onGoToAttackLab={() => setTab("attacklab")}
             />
           )}
 
@@ -265,6 +352,25 @@ export function App() {
               onDownloadPdf={(id) =>
                 api.downloadPdfReport(id).catch((e) => setGlobalError(e.message))
               }
+            />
+          )}
+
+          {tab === "handovers" && (
+            <HandoversView
+              user={user}
+              handovers={handovers}
+              onMutated={() => refreshWorkspace(user)}
+              onInspectEvidence={(id) => setActiveEvidenceId(id)}
+            />
+          )}
+
+          {tab === "courtroom" && <CourtroomVerifierView t={t} />}
+
+          {tab === "attacklab" && canUseAttackLab && (
+            <AttackLabView
+              evidenceList={evidenceList}
+              onMutated={() => refreshWorkspace(user)}
+              onInspectEvidence={(id) => setActiveEvidenceId(id)}
             />
           )}
 
