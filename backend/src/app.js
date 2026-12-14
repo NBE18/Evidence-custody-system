@@ -29,6 +29,9 @@ export function createApp({
   chainHmacKey = null,
   jwtSecret,
   jwtExpiresIn = "8h",
+  googleClientId = "",
+  allowGoogleSandbox = false,
+  verifyGoogleToken = null,
   corsOrigin = "http://localhost:5173",
   loginRateLimit = { windowMs: 15 * 60 * 1000, maxAttempts: 10 },
 }) {
@@ -44,7 +47,16 @@ export function createApp({
   app.get("/api/health", (req, res) => res.json({ status: "ok" }));
   app.use(
     "/api/auth",
-    authRoutes({ userRepo, jwtSecret, jwtExpiresIn, authenticate: auth, loginLimiter })
+    authRoutes({
+      userRepo,
+      jwtSecret,
+      jwtExpiresIn,
+      authenticate: auth,
+      loginLimiter,
+      googleClientId,
+      allowGoogleSandbox,
+      verifyGoogleToken,
+    })
   );
   app.use("/api/users", userRoutes({ userRepo, authenticate: auth }));
   app.use("/api/cases", caseRoutes({ caseRepo, authenticate: auth }));

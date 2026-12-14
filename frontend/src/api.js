@@ -70,8 +70,13 @@ async function downloadAuthenticatedBlob(path, fallbackFilename) {
 }
 
 export const api = {
+  getAuthConfig: () => request("/api/auth/config", { auth: false }),
   login: (email, password) =>
     request("/api/auth/login", { method: "POST", body: { email, password }, auth: false }),
+  register: (payload) =>
+    request("/api/auth/register", { method: "POST", body: payload, auth: false }),
+  loginWithGoogle: (payload) =>
+    request("/api/auth/google", { method: "POST", body: payload, auth: false }),
   me: () => request("/api/auth/me"),
 
   // Public zero-login courtroom verifier

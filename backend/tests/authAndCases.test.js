@@ -242,3 +242,62 @@ test("brute-force login attempts are rate-limited with HTTP 429", async () => {
     .send({ email: "admin@police.cm", password: "WrongPassword!" });
   assert.equal(blocked.status, 429);
 });
+
+
+test("self-registration creates a non-admin officer account and blocks self-assigning ADMIN", async () => {
+  const ok = await request(app).post("/api/auth/register").send({
+    fullName: "Inspector Fon",
+    email: "fon@cyber.cm",
+    password: "StrongPassword2026!",
+    role: "INVESTIGATOR",
+  });
+  assert.equal(ok.status, 201);
+  assert.ok(ok.body.token);
+  assert.equal(ok.body.user.role, "INVESTIGATOR");
+
+  const escalation = await request(app).post("/api/auth/register").send({
+    fullName: "Rogue Admin",
+    email: "rogue@cyber.cm",
+    password: "StrongPassword2026!",
+    role: "ADMIN",
+  });
+  assert.equal(escalation.status, 400);
+});
+
+test("Google Sign-In verifies ID token, provisions first-time user, and blocks disabled account", async () => {
+  const googleApp = createApp({
+    userRepo,
+    caseRepo: memoryCaseRepo(userRepo),
+    jwtSecret: JWT_SECRET,
+    googleClientId: "test-google-client-id.apps.googleusercontent.com",
+    verifyGoogleToken: async (credential) => {
+      if (credential === "valid-google-jwt-token-1234567890") {
+        return { email: "briannjume94@gmail.com", fullName: "Njume Brian Epie" };
+      }
+      return null;
+    },
+  });
+
+  const cfg = await request(googleApp).get("/api/auth/config");
+  assert.equal(cfg.body.googleClientId, "test-google-client-id.apps.googleusercontent.com");
+
+  const first = await request(googleApp)
+    .post("/api/auth/google")
+    .send({ credential: "valid-google-jwt-token-1234567890" });
+  assert.equal(first.status, 200);
+  assert.ok(first.body.token);
+  assert.equal(first.body.user.email, "briannjume94@gmail.com");
+  assert.equal(first.body.user.role, "INVESTIGATOR");
+
+  const bad = await request(googleApp)
+    .post("/api/auth/google")
+    .send({ credential: "forged-google-token-0000000000" });
+  assert.equal(bad.status, 401);
+
+  // Disable user -> subsequent Google Sign-In must fail with 401
+  await userRepo.update(first.body.user.id, { isActive: false });
+  const disabled = await request(googleApp)
+    .post("/api/auth/google")
+    .send({ credential: "valid-google-jwt-token-1234567890" });
+  assert.equal(disabled.status, 401);
+});

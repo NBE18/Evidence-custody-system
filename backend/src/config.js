@@ -20,5 +20,7 @@ export function loadConfig() {
     fileEncryptionKey: required("FILE_ENCRYPTION_KEY"),
     storageDir: process.env.STORAGE_DIR || path.resolve(__dirname, "../storage"),
     corsOrigin: process.env.CORS_ORIGIN || "http://localhost:5173",
+    googleClientId: process.env.GOOGLE_CLIENT_ID || "",
+    allowGoogleSandbox: process.env.ALLOW_GOOGLE_SANDBOX === "true",
   };
 }

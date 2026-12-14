@@ -25,6 +25,8 @@ const app = createApp({
   chainHmacKey: config.chainHmacKey,
   jwtSecret: config.jwtSecret,
   jwtExpiresIn: config.jwtExpiresIn,
+  googleClientId: config.googleClientId,
+  allowGoogleSandbox: config.allowGoogleSandbox,
   corsOrigin: config.corsOrigin,
 });
 

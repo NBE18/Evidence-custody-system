@@ -93,13 +93,27 @@ export function App() {
       .finally(() => setBooting(false));
   }, []);
 
-  async function handleLogin(email, password) {
-    const res = await api.login(email, password);
+  async function handleAuthSuccess(res) {
     saveToken(res.token);
     setUser(res.user);
     setPublicMode(false);
     setTab("audit");
     await refreshWorkspace(res.user, "");
+  }
+
+  async function handleLogin(email, password) {
+    const res = await api.login(email, password);
+    await handleAuthSuccess(res);
+  }
+
+  async function handleRegister(payload) {
+    const res = await api.register(payload);
+    await handleAuthSuccess(res);
+  }
+
+  async function handleGoogleLogin(payload) {
+    const res = await api.loginWithGoogle(payload);
+    await handleAuthSuccess(res);
   }
 
   function handleLogout() {
@@ -170,6 +184,8 @@ export function App() {
         lang={lang}
         setLang={setLang}
         onLogin={handleLogin}
+        onRegister={handleRegister}
+        onGoogleLogin={handleGoogleLogin}
         onOpenPublicVerifier={() => setPublicMode(true)}
       />
     );
