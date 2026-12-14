@@ -22,6 +22,8 @@ CREATE TABLE users (
 -- ---------------------------------------------------------------
 CREATE TYPE case_status AS ENUM ('OPEN', 'CLOSED', 'ARCHIVED');
 
+CREATE SEQUENCE case_number_seq;
+
 CREATE TABLE cases (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     case_number  TEXT        NOT NULL UNIQUE,       -- e.g. CASE-2026-0001
@@ -37,15 +39,23 @@ CREATE TABLE cases (
 -- ---------------------------------------------------------------
 CREATE TYPE evidence_status AS ENUM ('IN_CUSTODY', 'IN_ANALYSIS', 'RELEASED', 'DISPOSED');
 
+CREATE SEQUENCE evidence_number_seq;
+
 CREATE TABLE evidence (
     id                 TEXT PRIMARY KEY,               -- e.g. EV-2026-0001
     case_id            UUID        NOT NULL REFERENCES cases(id),
     description        TEXT        NOT NULL,
     original_filename  TEXT        NOT NULL,
+    mime_type          TEXT        NOT NULL DEFAULT 'application/octet-stream',
     size_bytes         BIGINT      NOT NULL,
-    sha256             CHAR(64)    NOT NULL,           -- hash of the ORIGINAL (unencrypted) file
-    md5                CHAR(32),
-    storage_path       TEXT        NOT NULL,           -- encrypted file on disk
+    sha256             CHAR(64)    NOT NULL,           -- SHA-256 of the ORIGINAL (unencrypted) file
+    md5                CHAR(32),                       -- MD5 of the ORIGINAL file (forensic cross-tool compatibility)
+    encrypted_sha256   CHAR(64)    NOT NULL,           -- SHA-256 of the AES-256-GCM ciphertext on disk
+    encryption_iv      CHAR(24)    NOT NULL,           -- 12-byte GCM initialization vector (hex)
+    encryption_tag     CHAR(32)    NOT NULL,           -- 16-byte GCM authentication tag (hex)
+    storage_path       TEXT        NOT NULL,           -- relative path to encrypted file on disk
+    device_info        TEXT,                           -- ISO/IEC 27037 source device make/model/serial
+    acquisition_notes  TEXT,                           -- ISO/IEC 27037 acquisition conditions / write-blocker used
     collected_by       UUID        NOT NULL REFERENCES users(id),
     collected_at       BIGINT      NOT NULL,           -- Unix time in milliseconds
     collection_place   TEXT        NOT NULL,

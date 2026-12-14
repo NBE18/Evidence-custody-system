@@ -2,6 +2,7 @@ node_modules/
 .env
 backend/storage/*
 !backend/storage/.gitkeep
+backend/data/
 dist/
 build/
 *.log
