@@ -14,7 +14,12 @@ export const translations = {
     signOut: "Sign out",
     loginHeading: "Digital Evidence Chain of Custody",
     loginSubheading:
-      "Cryptographic SHA-256 / SHA-512 intake hashing, AES-256-GCM encrypted disk storage, append-only PostgreSQL custody logs, and Merkle root proofs.",
+      "Building trusted digital justice across Cameroon — where every record is preserved with accountability, transparency, and respect for the rule of law.",
+    integrityMissionLabel: "Advancing Data Integrity in Cameroon",
+    integrityMissionP1:
+      "Stronger institutions begin with trustworthy records. Replacing informal paper trails with verifiable digital stewardship empowers Cameroonian investigators, magistrates, and citizens to stand on truth that cannot be quietly altered.",
+    integrityMissionP2:
+      "When every handoff is accountable and every citizen's data is protected by law, justice moves faster, cybercrime loses its shelter, and public confidence grows.",
     emailLabel: "Officer email",
     passwordLabel: "Password",
     signInBtn: "Sign in to DECCS",
@@ -76,7 +81,12 @@ export const translations = {
     signOut: "Déconnexion",
     loginHeading: "Chaîne de Traçabilité des Preuves Numériques",
     loginSubheading:
-      "Empreinte SHA-256 / SHA-512 à la saisie, stockage chiffré AES-256-GCM, journal PostgreSQL immuable et preuves par racine de Merkle.",
+      "Bâtir une justice numérique de confiance au Cameroun — où chaque preuve est préservée avec rigueur, transparence et respect de l'État de droit.",
+    integrityMissionLabel: "Renforcer l'Intégrité des Données au Cameroun",
+    integrityMissionP1:
+      "Des institutions fortes reposent sur des preuves fiables. Remplacer les registres papier vulnérables par une gestion numérique vérifiable permet aux enquêteurs, magistrats et citoyens camerounais de s'appuyer sur une vérité inaltérable.",
+    integrityMissionP2:
+      "Lorsque chaque transmission est responsable et que les données personnelles sont protégées par la loi, la justice progresse, la cybercriminalité recule et la confiance publique grandit.",
     emailLabel: "Courriel de l'officier",
     passwordLabel: "Mot de passe",
     signInBtn: "Accéder à DECCS",

@@ -226,36 +226,43 @@ export function LoginView({
           <h1 className="login-title">{t.loginHeading}</h1>
           <p className="login-lead">{t.loginSubheading}</p>
 
-          <dl className="spec-table">
-            <div className="spec-row">
-              <dt>Disk Vault</dt>
-              <dd>
-                Single-pass SHA-256 / SHA-512 streaming with AES-256-GCM authenticated storage
-                (legacy MD5 retained solely for cross-tool forensic compatibility).
-              </dd>
+          <div
+            style={{
+              borderTop: "1px solid var(--border-strong)",
+              borderBottom: "1px solid var(--border-subtle)",
+              padding: "20px 0",
+              margin: "24px 0 28px",
+            }}
+          >
+            <div
+              className="mono"
+              style={{
+                fontSize: 11,
+                fontWeight: 600,
+                letterSpacing: "0.08em",
+                textTransform: "uppercase",
+                color: "var(--accent)",
+                marginBottom: 12,
+              }}
+            >
+              {t.integrityMissionLabel}
             </div>
-            <div className="spec-row">
-              <dt>Custody Ledger</dt>
-              <dd>
-                Append-only PostgreSQL table enforced by triggers and external-key HMAC-SHA-256
-                chaining.
-              </dd>
-            </div>
-            <div className="spec-row">
-              <dt>Handover Gate</dt>
-              <dd>
-                Dual-party countersigned transfers verified against live vault integrity before
-                release.
-              </dd>
-            </div>
-            <div className="spec-row">
-              <dt>Court Proof</dt>
-              <dd>
-                SHA-256 Merkle root anchoring, portable JSON proof bundles, and printable PDF
-                certificates.
-              </dd>
-            </div>
-          </dl>
+            <blockquote
+              style={{
+                margin: 0,
+                paddingLeft: 14,
+                borderLeft: "2px solid var(--accent)",
+                color: "var(--ink-primary)",
+                fontSize: 14.5,
+                lineHeight: 1.65,
+              }}
+            >
+              <p style={{ margin: "0 0 10px" }}>{t.integrityMissionP1}</p>
+              <p style={{ margin: 0, color: "var(--ink-muted)", fontSize: 13.5 }}>
+                {t.integrityMissionP2}
+              </p>
+            </blockquote>
+          </div>
 
           <button
             type="button"
