@@ -106,12 +106,28 @@ export async function verifyEvidenceIntegrity({
     invalidEntries: invalidSignatureIds,
   };
 
+  const isDeclaredCompromised = Boolean(evidence.compromisedAt);
+
   const overallValid =
-    fileCheck.intact && chainCheck.valid && genesisHashMatch && signaturesCheck.valid;
+    !isDeclaredCompromised &&
+    fileCheck.intact &&
+    chainCheck.valid &&
+    genesisHashMatch &&
+    signaturesCheck.valid;
 
   const issues = [];
   const humanIssues = [];
   const errorCodes = [];
+
+  if (isDeclaredCompromised) {
+    issues.push("ERR_DECLARED_COMPROMISED");
+    errorCodes.push("ERR_DECLARED_COMPROMISED");
+    humanIssues.push(
+      `Declared unrecoverable / judicially quarantined${
+        evidence.compromisedReason ? ` (${evidence.compromisedReason})` : ""
+      }`
+    );
+  }
 
   if (!fileCheck.intact) {
     if (fileCheck.status === "MISSING_FILE") {

@@ -13,6 +13,9 @@ import {
   PackageCheck,
   Trash2,
   KeyRound,
+  Building2,
+  RotateCcw,
+  Ban,
 } from "lucide-react";
 import { api } from "../api.js";
 
@@ -59,6 +62,13 @@ export function EvidenceDossierModal({
   const [findings, setFindings] = useState("");
   const [disposalAuthority, setDisposalAuthority] = useState("");
   const [disposalReason, setDisposalReason] = useState("");
+  const [externalEntityId, setExternalEntityId] = useState("ANTIC-CIRT");
+  const [judicialRef, setJudicialRef] = useState("");
+  const [externalPurpose, setExternalPurpose] = useState("");
+  const [reintegrateFile, setReintegrateFile] = useState(null);
+  const [reintegrateSha, setReintegrateSha] = useState("");
+  const [acceptanceNotes, setAcceptanceNotes] = useState("");
+  const [decommissionReason, setDecommissionReason] = useState("");
   const [copiedKey, setCopiedKey] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -193,6 +203,108 @@ export function EvidenceDossierModal({
       setActionMode(null);
       setNotice(
         "Law No. 2024/017 Secure Disposal completed: vault file crypto-shredded, PII anonymized, and Ed25519 DISPOSED block sealed."
+      );
+      await loadAll();
+      onMutated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRecoverReplica() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.recoverEvidenceReplica(
+        evidenceId,
+        "Primary storage failure recovered from verified read-only vault replica"
+      );
+      setNotice(
+        "Primary vault file restored from isolated read-only replica after bit-for-bit Genesis SHA-256 verification. Ed25519 RECOVERED block sealed."
+      );
+      await loadAll();
+      onMutated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleExternalRelease(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.releaseEvidenceExternal(evidenceId, {
+        entityId: externalEntityId,
+        judicialReference: judicialRef,
+        purpose: externalPurpose,
+      });
+      setJudicialRef("");
+      setExternalPurpose("");
+      setActionMode(null);
+      setNotice(
+        `Exhibit released externally to ${externalEntityId}. Mandatory SHA-256 acceptance verification will be enforced upon return.`
+      );
+      await loadAll();
+      onMutated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleReintegrate(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      let payload;
+      if (reintegrateFile) {
+        payload = new FormData();
+        payload.append("file", reintegrateFile);
+        if (acceptanceNotes) payload.append("acceptanceNotes", acceptanceNotes);
+      } else {
+        payload = {
+          returnedSha256: reintegrateSha.trim(),
+          acceptanceNotes,
+        };
+      }
+      await api.reintegrateEvidence(evidenceId, payload);
+      setReintegrateFile(null);
+      setReintegrateSha("");
+      setAcceptanceNotes("");
+      setActionMode(null);
+      setNotice(
+        "Acceptance test passed — returned exhibit SHA-256 matched sealed Genesis SHA-256. Exhibit reintegrated into vault custody."
+      );
+      await loadAll();
+      onMutated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDecommission(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.decommissionEvidence(evidenceId, decommissionReason);
+      setDecommissionReason("");
+      setActionMode(null);
+      setNotice(
+        "Exhibit formally declared unrecoverable / judicially quarantined under 2005 CPC & Law 2010/012. Reportable incident opened."
       );
       await loadAll();
       onMutated();
@@ -375,6 +487,49 @@ export function EvidenceDossierModal({
                 <button className="btn btn-secondary btn-sm" onClick={handlePrintQr}>
                   <Printer size={13} /> {t.printQrBtn}
                 </button>
+                {(user.role === "ADMIN" || user.role === "INVESTIGATOR") &&
+                  !isDisposed &&
+                  !ev.compromisedAt && (
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        const target = ev.externalHolder ? "reintegrate" : "external";
+                        setActionMode(actionMode === target ? null : target);
+                      }}
+                    >
+                      <Building2 size={13} />{" "}
+                      {ev.externalHolder ? "Reintegrate Return" : "External Turnover"}
+                    </button>
+                  )}
+                {user.role === "ADMIN" &&
+                  !isDisposed &&
+                  !ev.compromisedAt &&
+                  verification &&
+                  !fileLayerOk &&
+                  chainLayerOk &&
+                  genesisOk &&
+                  sigLayerOk &&
+                  ev.replicaPath && (
+                    <button
+                      className="btn btn-primary btn-sm"
+                      disabled={busy}
+                      onClick={handleRecoverReplica}
+                      title="Restore primary vault file from isolated read-only replica after Genesis SHA-256 verification"
+                    >
+                      <RotateCcw size={13} /> Restore from Replica
+                    </button>
+                  )}
+                {user.role === "ADMIN" && !isDisposed && !ev.compromisedAt && (
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    onClick={() =>
+                      setActionMode(actionMode === "decommission" ? null : "decommission")
+                    }
+                    title="Declare chain/integrity unrecoverable and permanently quarantine from court export"
+                  >
+                    <Ban size={13} /> Declare Unrecoverable
+                  </button>
+                )}
                 {user.role === "ADMIN" && !isDisposed && (
                   <button
                     className="btn btn-danger btn-sm"
@@ -557,6 +712,166 @@ export function EvidenceDossierModal({
                 </form>
               )}
 
+              {actionMode === "external" && !ev.externalHolder && (
+                <form className="inline-drawer" onSubmit={handleExternalRelease}>
+                  <strong style={{ display: "block", marginBottom: 8, fontSize: 13 }}>
+                    Turnover to Validated Cameroon External Judicial / Forensic Entity
+                  </strong>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                    <div className="field">
+                      <label>Validated destination institution *</label>
+                      <select
+                        value={externalEntityId}
+                        onChange={(e) => setExternalEntityId(e.target.value)}
+                      >
+                        <option value="ANTIC-CIRT">
+                          ANTIC — National CIRT &amp; Digital Forensics Lab
+                        </option>
+                        <option value="GREFFE-TGI">
+                          Greffe du Tribunal de Grande Instance / Cour d&apos;Appel
+                        </option>
+                        <option value="DGSN-CYBER">
+                          DGSN — Judicial Police Cybercrime Division
+                        </option>
+                        <option value="SED-GN">
+                          Gendarmerie Nationale (SED) — Forensic Lab
+                        </option>
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Judicial Requisition / Warrant Ref *</label>
+                      <input
+                        required
+                        minLength={3}
+                        value={judicialRef}
+                        onChange={(e) => setJudicialRef(e.target.value)}
+                        placeholder="Commission Rogatoire #2026/114-TGI"
+                      />
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label>Purpose of external custody turnover *</label>
+                    <input
+                      required
+                      minLength={4}
+                      value={externalPurpose}
+                      onChange={(e) => setExternalPurpose(e.target.value)}
+                      placeholder="Hardware chip-off / judicial registry presentation"
+                    />
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                      {busy ? "Sealing..." : "Record External Turnover"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setActionMode(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {actionMode === "reintegrate" && ev.externalHolder && (
+                <form className="inline-drawer" onSubmit={handleReintegrate}>
+                  <strong style={{ display: "block", marginBottom: 6, fontSize: 13 }}>
+                    External Return Acceptance Testing &amp; Reintegration ({ev.externalHolder})
+                  </strong>
+                  <p style={{ fontSize: 12, color: "var(--ink-muted)", margin: "0 0 10px" }}>
+                    Upload the returned exhibit file (or enter its SHA-256 digest) to verify it
+                    matches the sealed Genesis SHA-256 bit-for-bit prior to reintegrating custody.
+                  </p>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                    <div className="field">
+                      <label>Returned file for SHA-256 verification</label>
+                      <input
+                        type="file"
+                        onChange={(e) => setReintegrateFile(e.target.files?.[0] || null)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Or 64-hex SHA-256 digest</label>
+                      <input
+                        className="mono"
+                        value={reintegrateSha}
+                        onChange={(e) => setReintegrateSha(e.target.value)}
+                        placeholder={ev.sha256}
+                      />
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label>Acceptance testing protocol notes</label>
+                    <input
+                      value={acceptanceNotes}
+                      onChange={(e) => setAcceptanceNotes(e.target.value)}
+                      placeholder="Physical scellé verified unbroken; bit-for-bit hash confirmed"
+                    />
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                      {busy ? "Verifying..." : "Verify SHA-256 & Reintegrate"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setActionMode(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {actionMode === "decommission" && user.role === "ADMIN" && (
+                <form
+                  className="inline-drawer"
+                  style={{ borderColor: "var(--status-breach)" }}
+                  onSubmit={handleDecommission}
+                >
+                  <strong
+                    style={{
+                      display: "block",
+                      marginBottom: 6,
+                      fontSize: 13,
+                      color: "var(--status-breach)",
+                    }}
+                  >
+                    Declare Unrecoverable Chain Loss / Permanent Judicial Quarantine
+                  </strong>
+                  <p style={{ fontSize: 12, color: "var(--ink-muted)", margin: "0 0 10px" }}>
+                    Use when both primary and replica media are compromised or chain continuity
+                    cannot be restored. Permanently blocks court admissibility/export while
+                    preserving all forensic records and opening a reportable incident for the
+                    Procureur &amp; ANTIC.
+                  </p>
+                  <div className="field">
+                    <label>Forensic determination &amp; cause *</label>
+                    <textarea
+                      rows={2}
+                      required
+                      minLength={5}
+                      value={decommissionReason}
+                      onChange={(e) => setDecommissionReason(e.target.value)}
+                      placeholder="Unverified custody interval detected during external transport; integrity cannot be re-established."
+                    />
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button type="submit" className="btn btn-danger btn-sm" disabled={busy}>
+                      {busy ? "Recording..." : "Confirm Unrecoverable Quarantine"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setActionMode(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+
               {/* Verification Status & 3-Layer Table */}
               <div style={{ marginBottom: 20 }}>
                 <div
@@ -681,6 +996,35 @@ export function EvidenceDossierModal({
                       {ev.currentHolderName} ({ev.currentHolderRole}) · {ev.status}
                     </strong>
                   </div>
+                  <div className="meta-cell">
+                    <span>Physical Scellé Serial</span>
+                    <strong className="mono">{ev.sealNumber || "Unassigned"}</strong>
+                  </div>
+                  <div className="meta-cell">
+                    <span>Recovery Replica &amp; Retention</span>
+                    <strong className="tabular">
+                      {ev.replicaPath ? "Isolated Replica Active" : "No Replica"}
+                      {ev.retentionUntil
+                        ? ` · Retain until ${new Date(ev.retentionUntil)
+                            .toISOString()
+                            .slice(0, 10)}`
+                        : ""}
+                    </strong>
+                  </div>
+                  {ev.externalHolder && (
+                    <div className="meta-cell">
+                      <span>External Entity Holder</span>
+                      <strong>{ev.externalHolder}</strong>
+                    </div>
+                  )}
+                  {ev.compromisedAt && (
+                    <div className="meta-cell">
+                      <span>Judicial Quarantine</span>
+                      <strong style={{ color: "var(--status-breach)" }}>
+                        UNRECOVERABLE ({ev.compromisedReason})
+                      </strong>
+                    </div>
+                  )}
                 </div>
 
                 <div className="qr-frame">

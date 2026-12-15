@@ -10,9 +10,17 @@ export function EvidenceIntakeModal({ cases, defaultCaseId, onClose, onUploaded 
     "ISO/IEC 27037 Write-Blocked Forensic Acquisition"
   );
   const [deviceInfo, setDeviceInfo] = useState("");
+  const [sealNumber, setSealNumber] = useState("");
+  const [retentionUntilDate, setRetentionUntilDate] = useState("");
   const [acquisitionNotes, setAcquisitionNotes] = useState("");
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
+
+  function generateScelleSerial() {
+    const yr = new Date().getFullYear();
+    const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+    setSealNumber(`SCELLE-CM-${yr}-${rand}`);
+  }
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -34,6 +42,11 @@ export function EvidenceIntakeModal({ cases, defaultCaseId, onClose, onUploaded 
       fd.append("collectionPlace", collectionPlace);
       fd.append("collectionMethod", collectionMethod);
       if (deviceInfo) fd.append("deviceInfo", deviceInfo);
+      if (sealNumber.trim()) fd.append("sealNumber", sealNumber.trim());
+      if (retentionUntilDate) {
+        const ts = Date.parse(`${retentionUntilDate}T23:59:59Z`);
+        if (!Number.isNaN(ts)) fd.append("retentionUntil", String(ts));
+      }
       if (acquisitionNotes) fd.append("acquisitionNotes", acquisitionNotes);
 
       await onUploaded(fd);
@@ -125,6 +138,35 @@ export function EvidenceIntakeModal({ cases, defaultCaseId, onClose, onUploaded 
                     onChange={(e) => setDeviceInfo(e.target.value)}
                     placeholder="Samsung SM-A546B · IMEI 354891029384712"
                   />
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 12 }}>
+                  <div className="field">
+                    <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span>Physical Scellé Serial (2005 CPC Art. 96)</span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ height: 20, padding: "0 6px", fontSize: 11 }}
+                        onClick={generateScelleSerial}
+                      >
+                        Generate serial
+                      </button>
+                    </label>
+                    <input
+                      value={sealNumber}
+                      onChange={(e) => setSealNumber(e.target.value)}
+                      placeholder="SCELLE-CM-2026-A84F"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Retention Limit (Law 2024/017)</label>
+                    <input
+                      type="date"
+                      value={retentionUntilDate}
+                      onChange={(e) => setRetentionUntilDate(e.target.value)}
+                    />
+                  </div>
                 </div>
 
                 <div className="field">

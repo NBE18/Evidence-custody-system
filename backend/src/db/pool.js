@@ -93,6 +93,27 @@ export async function createEmbeddedPostgres(dataDir = undefined) {
         ) THEN
           ALTER TYPE custody_action ADD VALUE 'DISPOSED';
         END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_enum e
+          JOIN pg_type t ON t.oid = e.enumtypid
+          WHERE t.typname = 'custody_action' AND e.enumlabel = 'RELEASED_EXTERNAL'
+        ) THEN
+          ALTER TYPE custody_action ADD VALUE 'RELEASED_EXTERNAL';
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_enum e
+          JOIN pg_type t ON t.oid = e.enumtypid
+          WHERE t.typname = 'custody_action' AND e.enumlabel = 'REINTEGRATED'
+        ) THEN
+          ALTER TYPE custody_action ADD VALUE 'REINTEGRATED';
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_enum e
+          JOIN pg_type t ON t.oid = e.enumtypid
+          WHERE t.typname = 'custody_action' AND e.enumlabel = 'RECOVERED'
+        ) THEN
+          ALTER TYPE custody_action ADD VALUE 'RECOVERED';
+        END IF;
       END $$;
       ALTER TABLE cases ADD COLUMN IF NOT EXISTS cited_articles JSONB NOT NULL DEFAULT '[]'::jsonb;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS public_key_pem TEXT;
@@ -106,6 +127,13 @@ export async function createEmbeddedPostgres(dataDir = undefined) {
       ALTER TABLE custody_log ADD COLUMN IF NOT EXISTS actor_public_key_fp CHAR(64);
       ALTER TABLE custody_handovers ADD COLUMN IF NOT EXISTS releaser_signature TEXT;
       ALTER TABLE custody_handovers ADD COLUMN IF NOT EXISTS recipient_signature TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS accreditation_ref TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS accreditation_expires_at BIGINT;
+      ALTER TABLE evidence ADD COLUMN IF NOT EXISTS seal_number TEXT;
+      ALTER TABLE evidence ADD COLUMN IF NOT EXISTS replica_path TEXT;
+      ALTER TABLE evidence ADD COLUMN IF NOT EXISTS external_holder TEXT;
+      ALTER TABLE evidence ADD COLUMN IF NOT EXISTS compromised_at BIGINT;
+      ALTER TABLE evidence ADD COLUMN IF NOT EXISTS compromised_reason TEXT;
 
       CREATE OR REPLACE FUNCTION block_log_changes() RETURNS trigger AS $$
       BEGIN
@@ -150,6 +178,63 @@ export async function createEmbeddedPostgres(dataDir = undefined) {
 
       GRANT SELECT, INSERT ON trusted_timestamps, access_audit_log TO custody_app;
       REVOKE UPDATE, DELETE, TRUNCATE ON trusted_timestamps, access_audit_log FROM custody_app;
+
+      CREATE TABLE IF NOT EXISTS security_alerts (
+          id           BIGSERIAL PRIMARY KEY,
+          fingerprint  TEXT        NOT NULL,
+          category     TEXT        NOT NULL,
+          severity     TEXT        NOT NULL,
+          evidence_id  TEXT        REFERENCES evidence(id),
+          user_id      UUID        REFERENCES users(id),
+          title        TEXT        NOT NULL,
+          details      TEXT        NOT NULL,
+          legal_basis  TEXT,
+          status       TEXT        NOT NULL DEFAULT 'OPEN',
+          occurrences  INTEGER     NOT NULL DEFAULT 1,
+          incident_id  UUID,
+          created_at   BIGINT      NOT NULL,
+          updated_at   BIGINT      NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_security_alerts_status ON security_alerts (status, severity, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_security_alerts_fp     ON security_alerts (fingerprint, status);
+      CREATE SEQUENCE IF NOT EXISTS incident_number_seq;
+      CREATE TABLE IF NOT EXISTS security_incidents (
+          id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          incident_code    TEXT        NOT NULL UNIQUE,
+          evidence_id      TEXT        REFERENCES evidence(id),
+          category         TEXT        NOT NULL,
+          severity         TEXT        NOT NULL,
+          title            TEXT        NOT NULL,
+          description      TEXT        NOT NULL,
+          status           TEXT        NOT NULL DEFAULT 'OPEN',
+          reportable       BOOLEAN     NOT NULL DEFAULT FALSE,
+          reporting_bodies TEXT        NOT NULL DEFAULT '[]',
+          assigned_to      UUID        REFERENCES users(id),
+          opened_by        UUID        REFERENCES users(id),
+          source_alert_id  BIGINT,
+          resolution_type  TEXT,
+          resolution_notes TEXT,
+          resolved_by      UUID        REFERENCES users(id),
+          opened_at        BIGINT      NOT NULL,
+          resolved_at      BIGINT
+      );
+      CREATE INDEX IF NOT EXISTS idx_security_incidents_status ON security_incidents (status, opened_at DESC);
+      CREATE TABLE IF NOT EXISTS incident_events (
+          id           BIGSERIAL PRIMARY KEY,
+          incident_id  UUID        NOT NULL REFERENCES security_incidents(id),
+          user_id      UUID        REFERENCES users(id),
+          event_type   TEXT        NOT NULL,
+          notes        TEXT,
+          timestamp_ms BIGINT      NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_incident_events_incident ON incident_events (incident_id, id);
+      DROP TRIGGER IF EXISTS incident_events_no_update ON incident_events;
+      CREATE TRIGGER incident_events_no_update
+          BEFORE UPDATE OR DELETE ON incident_events
+          FOR EACH ROW EXECUTE FUNCTION block_log_changes();
+      GRANT SELECT, INSERT, UPDATE ON security_alerts, security_incidents TO custody_app;
+      GRANT SELECT, INSERT ON incident_events TO custody_app;
+      REVOKE UPDATE, DELETE, TRUNCATE ON incident_events FROM custody_app;
       GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO custody_app;
     `);
   }

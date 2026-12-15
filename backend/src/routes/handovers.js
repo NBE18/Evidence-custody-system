@@ -8,6 +8,7 @@ import {
   signAsOfficer,
   verifyOfficerSignature,
 } from "../services/ed25519Service.js";
+import { assertOfficerAccredited } from "../services/securityOpsService.js";
 
 const EVIDENCE_STATUSES = ["IN_CUSTODY", "IN_ANALYSIS", "RELEASED", "DISPOSED"];
 
@@ -84,6 +85,7 @@ export function handoverRoutes({
       if (recipient.role === "AUDITOR") {
         throw new HttpError(400, "Auditors are read-only and cannot hold evidence custody");
       }
+      assertOfficerAccredited(recipient);
 
       const reason = requireString(req.body, "reason", { min: 3, max: 500 });
       const proposedStatus =
@@ -140,6 +142,7 @@ export function handoverRoutes({
           "Only the designated recipient officer can countersign this handover"
         );
       }
+      assertOfficerAccredited(req.user);
 
       const digest = buildHandoverDigest({
         evidenceId: handover.evidenceId,

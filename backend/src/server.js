@@ -6,6 +6,7 @@ import { createEvidenceRepo } from "./repositories/evidenceRepo.js";
 import { createHandoverRepo } from "./repositories/handoverRepo.js";
 import { createTsaRepo } from "./repositories/tsaRepo.js";
 import { createAccessAuditRepo } from "./repositories/accessAuditRepo.js";
+import { createSecurityOpsRepo } from "./repositories/securityOpsRepo.js";
 import { createApp } from "./app.js";
 
 const config = loadConfig();
@@ -23,6 +24,7 @@ const app = createApp({
   handoverRepo: createHandoverRepo(pool),
   tsaRepo: createTsaRepo(pool),
   accessAuditRepo: createAccessAuditRepo(pool),
+  securityOpsRepo: createSecurityOpsRepo(pool),
   adminPool,
   storageDir: config.storageDir,
   fileEncryptionKey: config.fileEncryptionKey,

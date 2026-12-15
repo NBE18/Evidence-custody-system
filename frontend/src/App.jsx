@@ -7,6 +7,7 @@ import {
   Activity,
   ArrowRightLeft,
   ShieldAlert,
+  ShieldCheck,
   Scale,
   Terminal,
 } from "lucide-react";
@@ -18,6 +19,7 @@ import { CasesView } from "./components/CasesView.jsx";
 import { EvidenceView } from "./components/EvidenceView.jsx";
 import { LogAnalysisView } from "./components/LogAnalysisView.jsx";
 import { HandoversView } from "./components/HandoversView.jsx";
+import { SecurityOpsView } from "./components/SecurityOpsView.jsx";
 import { AttackLabView } from "./components/AttackLabView.jsx";
 import { CourtroomVerifierView } from "./components/CourtroomVerifierView.jsx";
 import { EvidenceIntakeModal } from "./components/EvidenceIntakeModal.jsx";
@@ -40,6 +42,7 @@ export function App() {
   const [cases, setCases] = useState([]);
   const [evidenceList, setEvidenceList] = useState([]);
   const [handovers, setHandovers] = useState([]);
+  const [openSecurityAlerts, setOpenSecurityAlerts] = useState(0);
   const [selectedCaseId, setSelectedCaseId] = useState("");
   const [usersList, setUsersList] = useState([]);
 
@@ -59,14 +62,21 @@ export function App() {
           api.listCases(),
           api.listEvidence({ caseId: caseFilter || undefined }),
           api.listHandovers(),
+          api.listSecurityAlerts(),
         ];
         if (currentUser.role === "ADMIN") tasks.push(api.listUsers());
 
-        const [auditRes, casesRes, evRes, handoversRes, usersRes] = await Promise.all(tasks);
+        const [auditRes, casesRes, evRes, handoversRes, alertsRes, usersRes] =
+          await Promise.all(tasks);
         setOverview(auditRes);
         setCases(casesRes.cases);
         setEvidenceList(evRes.evidence);
         setHandovers(handoversRes.handovers);
+        setOpenSecurityAlerts(
+          (alertsRes?.alerts || []).filter(
+            (a) => a.status === "OPEN" || a.status === "ACKNOWLEDGED"
+          ).length
+        );
         if (usersRes) setUsersList(usersRes.users);
       } catch (err) {
         if (err.status === 401) {
@@ -270,6 +280,18 @@ export function App() {
           </button>
 
           <button
+            className={`nav-btn ${tab === "security" ? "active" : ""}`}
+            onClick={() => setTab("security")}
+          >
+            <span className="nav-btn-left">
+              <ShieldCheck size={15} /> {t.navSecurityOps}
+            </span>
+            {openSecurityAlerts > 0 && (
+              <span className="nav-count">{openSecurityAlerts}</span>
+            )}
+          </button>
+
+          <button
             className={`nav-btn ${tab === "courtroom" ? "active" : ""}`}
             onClick={() => setTab("courtroom")}
           >
@@ -406,6 +428,15 @@ export function App() {
               handovers={handovers}
               onMutated={() => refreshWorkspace(user)}
               onInspectEvidence={(id) => setActiveEvidenceId(id)}
+            />
+          )}
+
+          {tab === "security" && (
+            <SecurityOpsView
+              user={user}
+              evidenceList={evidenceList}
+              onInspectEvidence={(id) => setActiveEvidenceId(id)}
+              onAlertsChanged={(count) => setOpenSecurityAlerts(count)}
             />
           )}
 

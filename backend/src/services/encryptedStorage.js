@@ -272,3 +272,64 @@ export function securelyDisposeVaultFile(filePath) {
   fs.unlinkSync(filePath);
   return { shredded: true, bytesOverwritten: size };
 }
+
+/**
+ * Creates an isolated read-only (0444) replica of a sealed vault ciphertext file
+ * for CISA Recover resilience without ever storing unencrypted plaintext.
+ */
+export function createVaultReplica(primaryFilePath, replicaFilePath) {
+  fs.mkdirSync(path.dirname(replicaFilePath), { recursive: true });
+  if (fs.existsSync(replicaFilePath)) {
+    unlockVaultFileWritable(replicaFilePath);
+  }
+  fs.copyFileSync(primaryFilePath, replicaFilePath);
+  lockVaultFileReadOnly(replicaFilePath);
+}
+
+/**
+ * CISA Recover — Cryptographically Verified Replica Restoration:
+ * Verifies that the isolated replica decrypts cleanly under AES-256-GCM AND matches
+ * the exhibit's immutable Genesis SHA-256 before restoring the primary vault file
+ * and re-locking permissions to 0444.
+ */
+export async function restorePrimaryFromVerifiedReplica(
+  replicaFilePath,
+  primaryFilePath,
+  { expectedSha256, expectedEncryptedSha256, encryptionIv, encryptionTag },
+  encryptionKey
+) {
+  const check = await verifySealedEvidence(
+    replicaFilePath,
+    { expectedSha256, expectedEncryptedSha256, encryptionIv, encryptionTag },
+    encryptionKey
+  );
+  if (!check.intact) {
+    return {
+      restored: false,
+      reason: `Replica failed cryptographic verification (${check.status}${
+        check.reason ? `: ${check.reason}` : ""
+      })`,
+      replicaVerification: check,
+    };
+  }
+
+  fs.mkdirSync(path.dirname(primaryFilePath), { recursive: true });
+  if (fs.existsSync(primaryFilePath)) {
+    unlockVaultFileWritable(primaryFilePath);
+  }
+  fs.copyFileSync(replicaFilePath, primaryFilePath);
+  lockVaultFileReadOnly(primaryFilePath);
+
+  const postCheck = await verifySealedEvidence(
+    primaryFilePath,
+    { expectedSha256, expectedEncryptedSha256, encryptionIv, encryptionTag },
+    encryptionKey
+  );
+
+  return {
+    restored: postCheck.intact,
+    reason: postCheck.intact ? null : "Post-copy primary verification failed",
+    replicaVerification: check,
+    primaryVerification: postCheck,
+  };
+}

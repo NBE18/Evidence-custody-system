@@ -10,7 +10,9 @@ const EVIDENCE_FIELDS = `
   e.current_holder, ch.full_name AS current_holder_name, ch.role AS current_holder_role,
   e.status,
   e.retention_until, e.disposed_at, e.disposed_by, dbu.full_name AS disposed_by_name,
-  e.disposal_authority
+  e.disposal_authority,
+  e.seal_number, e.replica_path, e.external_holder,
+  e.compromised_at, e.compromised_reason
 `;
 
 function toEvidence(row) {
@@ -57,6 +59,11 @@ function toEvidence(row) {
     disposedBy: row.disposed_by ?? null,
     disposedByName: row.disposed_by_name ?? null,
     disposalAuthority: row.disposal_authority ?? null,
+    sealNumber: row.seal_number ?? null,
+    replicaPath: row.replica_path ?? null,
+    externalHolder: row.external_holder ?? null,
+    compromisedAt: row.compromised_at ? Number(row.compromised_at) : null,
+    compromisedReason: row.compromised_reason ?? null,
   };
 }
 
@@ -129,9 +136,9 @@ export function createEvidenceRepo(pool) {
              sha256, md5, encrypted_sha256, encryption_iv, encryption_tag,
              storage_path, device_info, acquisition_notes,
              collected_by, collected_at, collection_place, collection_method,
-             current_holder, status, retention_until
+             current_holder, status, retention_until, seal_number, replica_path
            ) VALUES (
-             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'IN_CUSTODY',$20
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'IN_CUSTODY',$20,$21,$22
            )`,
           [
             evidence.id,
@@ -154,6 +161,8 @@ export function createEvidenceRepo(pool) {
             evidence.collectionMethod,
             evidence.collectedBy,
             evidence.retentionUntil ?? null,
+            evidence.sealNumber ?? null,
+            evidence.replicaPath ?? null,
           ]
         );
 
@@ -173,6 +182,7 @@ export function createEvidenceRepo(pool) {
               collectionPlace: evidence.collectionPlace,
               collectionMethod: evidence.collectionMethod,
               deviceInfo: evidence.deviceInfo ?? null,
+              ...(evidence.sealNumber ? { sealNumber: evidence.sealNumber } : {}),
             },
             timestampMs: evidence.collectedAt,
           },
@@ -224,6 +234,7 @@ export function createEvidenceRepo(pool) {
       details,
       newHolderId = null,
       newStatus = null,
+      externalHolder = undefined,
       timestampMs = Date.now(),
       hmacKey,
       signFn = null,
@@ -277,13 +288,21 @@ export function createEvidenceRepo(pool) {
           ]
         );
 
-        if (newHolderId || newStatus) {
+        if (newHolderId || newStatus || externalHolder !== undefined) {
+          const updateExt = externalHolder !== undefined;
           await client.query(
             `UPDATE evidence
                 SET current_holder = COALESCE($2, current_holder),
-                    status = COALESCE($3, status)
+                    status = COALESCE($3, status),
+                    external_holder = CASE WHEN $4::boolean THEN $5 ELSE external_holder END
               WHERE id = $1`,
-            [evidenceId, newHolderId, newStatus]
+            [
+              evidenceId,
+              newHolderId,
+              newStatus,
+              updateExt,
+              updateExt ? externalHolder : null,
+            ]
           );
         }
 
@@ -391,6 +410,8 @@ export function createEvidenceRepo(pool) {
                   encryption_iv = $5,
                   encryption_tag = $6,
                   original_filename = $7,
+                  replica_path = NULL,
+                  external_holder = NULL,
                   device_info = '[REDACTED — LAW NO. 2024/017]',
                   acquisition_notes = '[REDACTED — LAW NO. 2024/017]'
             WHERE id = $1`,
@@ -422,6 +443,102 @@ export function createEvidenceRepo(pool) {
             actorPublicKeyFp: signed?.publicKeyFp ?? null,
           },
         };
+      } catch (err) {
+        await client.query("ROLLBACK");
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+
+    async markCompromised({
+      evidenceId,
+      userId,
+      reason,
+      hmacKey,
+      signFn = null,
+    }) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const lock = await client.query(
+          `SELECT id FROM evidence WHERE id = $1 FOR UPDATE`,
+          [evidenceId]
+        );
+        if (lock.rowCount === 0) {
+          await client.query("ROLLBACK");
+          return null;
+        }
+        const now = Date.now();
+        await client.query(
+          `UPDATE evidence
+              SET compromised_at = $2,
+                  compromised_reason = $3
+            WHERE id = $1`,
+          [evidenceId, now, reason]
+        );
+
+        const prevRes = await client.query(
+          `SELECT entry_hash FROM custody_log
+            WHERE evidence_id = $1
+            ORDER BY id DESC LIMIT 1`,
+          [evidenceId]
+        );
+        // Only append STATUS_CHANGED onto custody_log if chain is non-empty; otherwise return updated evidence
+        let logEntry = null;
+        if (prevRes.rows[0]?.entry_hash) {
+          const entry = createEntry(
+            prevRes.rows[0].entry_hash,
+            {
+              evidenceId,
+              userId,
+              action: "STATUS_CHANGED",
+              details: {
+                quarantineDeclaration: "UNRECOVERABLE_CHAIN_LOSS",
+                legalBasis:
+                  "Cameroon 2005 Criminal Procedure Code & Law No. 2010/012 §§52-59",
+                reason,
+                courtAdmissible: false,
+              },
+              timestampMs: now,
+            },
+            hmacKey
+          );
+          const signed = signFn ? await signFn(entry.userId, entry.entryHash) : null;
+          const logRes = await client.query(
+            `INSERT INTO custody_log (
+               evidence_id, user_id, action, details, timestamp_ms, prev_hash, entry_hash,
+               actor_signature, actor_public_key_fp
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+             RETURNING id`,
+            [
+              entry.evidenceId,
+              entry.userId,
+              entry.action,
+              entry.details,
+              entry.timestampMs,
+              entry.prevHash,
+              entry.entryHash,
+              signed?.signature ?? null,
+              signed?.publicKeyFp ?? null,
+            ]
+          );
+          await client.query(
+            `INSERT INTO chain_anchors (evidence_id, last_log_id, entry_hash, anchored_at)
+             VALUES ($1, $2, $3, $4)`,
+            [evidenceId, logRes.rows[0].id, entry.entryHash, entry.timestampMs]
+          );
+          logEntry = {
+            id: Number(logRes.rows[0].id),
+            ...entry,
+            actorSignature: signed?.signature ?? null,
+            actorPublicKeyFp: signed?.publicKeyFp ?? null,
+          };
+        }
+
+        const updatedEvidence = await this.findById(evidenceId, client);
+        await client.query("COMMIT");
+        return { evidence: updatedEvidence, logEntry };
       } catch (err) {
         await client.query("ROLLBACK");
         throw err;

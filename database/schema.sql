@@ -17,6 +17,8 @@ CREATE TABLE users (
     public_key_pem  TEXT,
     private_key_enc TEXT,
     key_fingerprint CHAR(64),
+    accreditation_ref        TEXT,      -- OPJ qualification / court expert appointment reference
+    accreditation_expires_at BIGINT,    -- Unix ms; forensic examiner validation expiry
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -69,7 +71,12 @@ CREATE TABLE evidence (
     retention_until    BIGINT,                         -- Law No. 2024/017 scheduled retention deadline (Unix ms)
     disposed_at        BIGINT,                         -- Unix ms when securely crypto-shredded & disposed
     disposed_by        UUID        REFERENCES users(id),
-    disposal_authority TEXT                            -- Judicial order / legal reference authorizing disposal
+    disposal_authority TEXT,                           -- Judicial order / legal reference authorizing disposal
+    seal_number        TEXT,                           -- Physical tamper-evident seal (scellé) serial number
+    replica_path       TEXT,                           -- Relative path of verified redundant replica (recovery)
+    external_holder    TEXT,                           -- Validated external entity currently holding the exhibit
+    compromised_at     BIGINT,                         -- Unix ms when chain was formally declared unrecoverable
+    compromised_reason TEXT
 );
 
 -- ---------------------------------------------------------------
@@ -85,7 +92,8 @@ CREATE TABLE evidence (
 CREATE TYPE custody_action AS ENUM (
     'COLLECTED', 'TRANSFERRED', 'ACCESSED', 'ANALYZED',
     'EXPORTED', 'VERIFIED', 'STATUS_CHANGED', 'ANALYSIS_EXECUTED',
-    'IMAGE_FORENSICS_EXECUTED', 'DISPOSED'
+    'IMAGE_FORENSICS_EXECUTED', 'DISPOSED', 'RELEASED_EXTERNAL', 'REINTEGRATED',
+    'RECOVERED'
 );
 
 CREATE TABLE custody_log (
@@ -194,6 +202,70 @@ CREATE TRIGGER access_audit_log_no_update
     FOR EACH ROW EXECUTE FUNCTION block_log_changes();
 
 -- ---------------------------------------------------------------
+-- Continuous monitoring alerts (Detect) and incident register (Respond)
+-- ---------------------------------------------------------------
+CREATE TABLE security_alerts (
+    id           BIGSERIAL PRIMARY KEY,
+    fingerprint  TEXT        NOT NULL,
+    category     TEXT        NOT NULL,
+    severity     TEXT        NOT NULL,        -- LOW | MEDIUM | HIGH | CRITICAL
+    evidence_id  TEXT        REFERENCES evidence(id),
+    user_id      UUID        REFERENCES users(id),
+    title        TEXT        NOT NULL,
+    details      TEXT        NOT NULL,
+    legal_basis  TEXT,
+    status       TEXT        NOT NULL DEFAULT 'OPEN',  -- OPEN | ACKNOWLEDGED | ESCALATED | CLOSED
+    occurrences  INTEGER     NOT NULL DEFAULT 1,
+    incident_id  UUID,
+    created_at   BIGINT      NOT NULL,
+    updated_at   BIGINT      NOT NULL
+);
+
+CREATE INDEX idx_security_alerts_status ON security_alerts (status, severity, updated_at DESC);
+CREATE INDEX idx_security_alerts_fp     ON security_alerts (fingerprint, status);
+
+CREATE SEQUENCE incident_number_seq;
+
+CREATE TABLE security_incidents (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    incident_code    TEXT        NOT NULL UNIQUE,   -- e.g. INC-2026-0001
+    evidence_id      TEXT        REFERENCES evidence(id),
+    category         TEXT        NOT NULL,
+    severity         TEXT        NOT NULL,
+    title            TEXT        NOT NULL,
+    description      TEXT        NOT NULL,
+    status           TEXT        NOT NULL DEFAULT 'OPEN', -- OPEN | INVESTIGATING | CONTAINED | RESOLVED
+    reportable       BOOLEAN     NOT NULL DEFAULT FALSE,
+    reporting_bodies TEXT        NOT NULL DEFAULT '[]',
+    assigned_to      UUID        REFERENCES users(id),
+    opened_by        UUID        REFERENCES users(id),
+    source_alert_id  BIGINT,
+    resolution_type  TEXT,       -- RECOVERED_FROM_REPLICA | DECLARED_COMPROMISED | CONTAINED | FALSE_POSITIVE
+    resolution_notes TEXT,
+    resolved_by      UUID        REFERENCES users(id),
+    opened_at        BIGINT      NOT NULL,
+    resolved_at      BIGINT
+);
+
+CREATE INDEX idx_security_incidents_status ON security_incidents (status, opened_at DESC);
+
+-- Append-only incident timeline (forensic record of every response action)
+CREATE TABLE incident_events (
+    id           BIGSERIAL PRIMARY KEY,
+    incident_id  UUID        NOT NULL REFERENCES security_incidents(id),
+    user_id      UUID        REFERENCES users(id),
+    event_type   TEXT        NOT NULL,
+    notes        TEXT,
+    timestamp_ms BIGINT      NOT NULL
+);
+
+CREATE INDEX idx_incident_events_incident ON incident_events (incident_id, id);
+
+CREATE TRIGGER incident_events_no_update
+    BEFORE UPDATE OR DELETE ON incident_events
+    FOR EACH ROW EXECUTE FUNCTION block_log_changes();
+
+-- ---------------------------------------------------------------
 -- Application database user: may read and insert, never edit/delete
 -- append-only audit tables.
 -- ---------------------------------------------------------------
@@ -205,7 +277,7 @@ BEGIN
 END
 $$;
 
-GRANT SELECT, INSERT, UPDATE ON users, cases, evidence, custody_handovers TO custody_app;
-GRANT SELECT, INSERT ON custody_log, chain_anchors, trusted_timestamps, access_audit_log TO custody_app;
-REVOKE UPDATE, DELETE, TRUNCATE ON custody_log, chain_anchors, trusted_timestamps, access_audit_log FROM custody_app;
+GRANT SELECT, INSERT, UPDATE ON users, cases, evidence, custody_handovers, security_alerts, security_incidents TO custody_app;
+GRANT SELECT, INSERT ON custody_log, chain_anchors, trusted_timestamps, access_audit_log, incident_events TO custody_app;
+REVOKE UPDATE, DELETE, TRUNCATE ON custody_log, chain_anchors, trusted_timestamps, access_audit_log, incident_events FROM custody_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO custody_app;

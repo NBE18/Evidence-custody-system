@@ -148,6 +148,27 @@ export const api = {
       method: "POST",
       body: payload,
     }),
+  recoverEvidenceReplica: (id, reason) =>
+    request(`/api/evidence/${encodeURIComponent(id)}/recover-replica`, {
+      method: "POST",
+      body: { reason },
+    }),
+  releaseEvidenceExternal: (id, payload) =>
+    request(`/api/evidence/${encodeURIComponent(id)}/external-release`, {
+      method: "POST",
+      body: payload,
+    }),
+  reintegrateEvidence: (id, bodyOrFormData) =>
+    request(`/api/evidence/${encodeURIComponent(id)}/reintegrate`, {
+      method: "POST",
+      body: bodyOrFormData,
+      isFormData: bodyOrFormData instanceof FormData,
+    }),
+  decommissionEvidence: (id, reason) =>
+    request(`/api/evidence/${encodeURIComponent(id)}/decommission`, {
+      method: "POST",
+      body: { reason },
+    }),
   downloadProofBundle: (id) =>
     downloadAuthenticatedBlob(
       `/api/evidence/${encodeURIComponent(id)}/proof-bundle.json`,
@@ -213,4 +234,25 @@ export const api = {
     request("/api/users", { method: "POST", body: payload }),
   updateUser: (id, payload) =>
     request(`/api/users/${id}`, { method: "PATCH", body: payload }),
+
+  // CISA / Cameroon-Law Governance, Continuous Detection & Incident Response
+  getSecurityEntities: () => request("/api/security/entities"),
+  runSecuritySweep: () => request("/api/security/sweep", { method: "POST" }),
+  getComplianceReport: () => request("/api/security/compliance-report"),
+  listSecurityAlerts: (status = "") =>
+    request(`/api/security/alerts${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  updateSecurityAlert: (id, status) =>
+    request(`/api/security/alerts/${id}`, { method: "PATCH", body: { status } }),
+  escalateSecurityAlert: (id, payload = {}) =>
+    request(`/api/security/alerts/${id}/escalate`, { method: "POST", body: payload }),
+  listSecurityIncidents: (status = "") =>
+    request(`/api/security/incidents${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  getSecurityIncident: (id) => request(`/api/security/incidents/${encodeURIComponent(id)}`),
+  createSecurityIncident: (payload) =>
+    request("/api/security/incidents", { method: "POST", body: payload }),
+  updateSecurityIncident: (id, payload) =>
+    request(`/api/security/incidents/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: payload,
+    }),
 };

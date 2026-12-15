@@ -22,7 +22,14 @@ export function memoryUserRepo({ masterKey = null } = {}) {
     async list() {
       return [...users.values()].map(strip);
     },
-    async create({ fullName, email, passwordHash, role }) {
+    async create({
+      fullName,
+      email,
+      passwordHash,
+      role,
+      accreditationRef = null,
+      accreditationExpiresAt = null,
+    }) {
       const kp = masterKey ? generateOfficerKeyPair(masterKey) : null;
       const u = {
         id: crypto.randomUUID(),
@@ -34,16 +41,25 @@ export function memoryUserRepo({ masterKey = null } = {}) {
         publicKeyPem: kp?.publicKeyPem ?? null,
         privateKeyEnc: kp?.privateKeyEnc ?? null,
         keyFingerprint: kp?.keyFingerprint ?? null,
+        accreditationRef,
+        accreditationExpiresAt,
         createdAt: new Date(),
       };
       users.set(u.id, u);
       return strip(u);
     },
-    async update(id, { role, isActive }) {
+    async update(
+      id,
+      { role, isActive, accreditationRef, accreditationExpiresAt } = {}
+    ) {
       const u = users.get(id);
       if (!u) return null;
       if (role !== undefined) u.role = role;
       if (isActive !== undefined) u.isActive = isActive;
+      if (accreditationRef !== undefined) u.accreditationRef = accreditationRef;
+      if (accreditationExpiresAt !== undefined) {
+        u.accreditationExpiresAt = accreditationExpiresAt;
+      }
       return strip(u);
     },
     async ensureOfficerKeyPair(id, keyOverride = null) {
@@ -160,6 +176,11 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
         disposedAt: null,
         disposedBy: null,
         disposalAuthority: null,
+        sealNumber: evidence.sealNumber ?? null,
+        replicaPath: evidence.replicaPath ?? null,
+        externalHolder: null,
+        compromisedAt: null,
+        compromisedReason: null,
       };
       items.set(stored.id, stored);
 
@@ -178,6 +199,7 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
             collectionPlace: stored.collectionPlace,
             collectionMethod: stored.collectionMethod,
             deviceInfo: stored.deviceInfo ?? null,
+            ...(stored.sealNumber ? { sealNumber: stored.sealNumber } : {}),
           },
           timestampMs: stored.collectedAt,
         },
@@ -211,6 +233,7 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
       details,
       newHolderId = null,
       newStatus = null,
+      externalHolder = undefined,
       timestampMs = Date.now(),
       hmacKey,
       signFn = null,
@@ -238,6 +261,7 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
 
       if (newHolderId) item.currentHolder = newHolderId;
       if (newStatus) item.status = newStatus;
+      if (externalHolder !== undefined) item.externalHolder = externalHolder;
 
       anchorSeq += 1;
       anchors.push({
@@ -301,6 +325,8 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
       item.encryptionIv = "0".repeat(24);
       item.encryptionTag = "0".repeat(32);
       item.originalFilename = `REDACTED_DISPOSED_${evidenceId}`;
+      item.replicaPath = null;
+      item.externalHolder = null;
       item.deviceInfo = "[REDACTED — LAW NO. 2024/017]";
       item.acquisitionNotes = "[REDACTED — LAW NO. 2024/017]";
 
@@ -313,6 +339,61 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
         anchoredAt: entry.timestampMs,
       });
 
+      return { evidence: await enrich(item), logEntry: savedLog };
+    },
+
+    async markCompromised({
+      evidenceId,
+      userId,
+      reason,
+      hmacKey,
+      signFn = null,
+    }) {
+      const item = items.get(evidenceId);
+      if (!item) return null;
+      const now = Date.now();
+      item.compromisedAt = now;
+      item.compromisedReason = reason;
+
+      const evLogs = logs.filter((l) => l.evidenceId === evidenceId);
+      let savedLog = null;
+      if (evLogs.length > 0) {
+        const prevHash = evLogs[evLogs.length - 1].entryHash;
+        const entry = createEntry(
+          prevHash,
+          {
+            evidenceId,
+            userId,
+            action: "STATUS_CHANGED",
+            details: {
+              quarantineDeclaration: "UNRECOVERABLE_CHAIN_LOSS",
+              legalBasis:
+                "Cameroon 2005 Criminal Procedure Code & Law No. 2010/012 §§52-59",
+              reason,
+              courtAdmissible: false,
+            },
+            timestampMs: now,
+          },
+          hmacKey
+        );
+        const signed = signFn ? await signFn(entry.userId, entry.entryHash) : null;
+        logSeq += 1;
+        savedLog = {
+          id: logSeq,
+          ...entry,
+          actorSignature: signed?.signature ?? null,
+          actorPublicKeyFp: signed?.publicKeyFp ?? null,
+        };
+        logs.push(savedLog);
+        anchorSeq += 1;
+        anchors.push({
+          id: anchorSeq,
+          evidenceId,
+          lastLogId: logSeq,
+          entryHash: entry.entryHash,
+          anchoredAt: entry.timestampMs,
+        });
+      }
       return { evidence: await enrich(item), logEntry: savedLog };
     },
 
@@ -504,6 +585,195 @@ export function memoryAccessAuditRepo(userRepo = null) {
           return { ...r, userName: u?.fullName ?? null };
         })
       );
+    },
+  };
+}
+
+export function memorySecurityOpsRepo(userRepo = null) {
+  const alerts = [];
+  const incidents = new Map();
+  const events = [];
+  let alertSeq = 0;
+  let incSeq = 0;
+  let evSeq = 0;
+
+  return {
+    async upsertAlert({
+      fingerprint,
+      category,
+      severity,
+      evidenceId = null,
+      userId = null,
+      title,
+      details,
+      legalBasis = null,
+    }) {
+      const now = Date.now();
+      const existing = alerts.find(
+        (a) =>
+          a.fingerprint === fingerprint &&
+          (a.status === "OPEN" || a.status === "ACKNOWLEDGED")
+      );
+      if (existing) {
+        existing.occurrences += 1;
+        existing.details = details;
+        existing.severity = severity;
+        existing.updatedAt = now;
+        return { alert: { ...existing }, created: false };
+      }
+      alertSeq += 1;
+      const alert = {
+        id: alertSeq,
+        fingerprint,
+        category,
+        severity,
+        evidenceId,
+        userId,
+        title,
+        details,
+        legalBasis,
+        status: "OPEN",
+        occurrences: 1,
+        incidentId: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      alerts.push(alert);
+      return { alert: { ...alert }, created: true };
+    },
+    async findAlertById(id) {
+      const a = alerts.find((x) => x.id === Number(id));
+      return a ? { ...a } : null;
+    },
+    async listAlerts({ status = null } = {}) {
+      return alerts
+        .filter((a) => !status || a.status === status)
+        .map((a) => ({ ...a }));
+    },
+    async updateAlertStatus(id, { status, incidentId = null }) {
+      const a = alerts.find((x) => x.id === Number(id));
+      if (!a) return null;
+      a.status = status;
+      if (incidentId) a.incidentId = incidentId;
+      a.updatedAt = Date.now();
+      return { ...a };
+    },
+    async createIncident({
+      evidenceId = null,
+      category,
+      severity,
+      title,
+      description,
+      reportable = false,
+      reportingBodies = [],
+      assignedTo = null,
+      openedBy = null,
+      sourceAlertId = null,
+    }) {
+      incSeq += 1;
+      const now = Date.now();
+      const id = crypto.randomUUID();
+      const incidentCode = `INC-${new Date().getFullYear()}-${String(incSeq).padStart(4, "0")}`;
+      const inc = {
+        id,
+        incidentCode,
+        evidenceId,
+        category,
+        severity,
+        title,
+        description,
+        status: "OPEN",
+        reportable: Boolean(reportable),
+        reportingBodies: [...reportingBodies],
+        assignedTo,
+        openedBy,
+        sourceAlertId,
+        resolutionType: null,
+        resolutionNotes: null,
+        resolvedBy: null,
+        openedAt: now,
+        resolvedAt: null,
+      };
+      incidents.set(id, inc);
+      evSeq += 1;
+      events.push({
+        id: evSeq,
+        incidentId: id,
+        userId: openedBy,
+        eventType: "INCIDENT_OPENED",
+        notes: `Opened ${incidentCode} (${severity}) — ${title}`,
+        timestampMs: now,
+      });
+      if (sourceAlertId) {
+        const a = alerts.find((x) => x.id === Number(sourceAlertId));
+        if (a) {
+          a.status = "ESCALATED";
+          a.incidentId = id;
+          a.updatedAt = now;
+        }
+      }
+      return this.findIncidentById(id);
+    },
+    async findIncidentById(id) {
+      const inc = incidents.get(id);
+      if (!inc) return null;
+      const au = inc.assignedTo && userRepo ? await userRepo.findById(inc.assignedTo) : null;
+      const ou = inc.openedBy && userRepo ? await userRepo.findById(inc.openedBy) : null;
+      const ru = inc.resolvedBy && userRepo ? await userRepo.findById(inc.resolvedBy) : null;
+      const incEvents = await Promise.all(
+        events
+          .filter((e) => e.incidentId === id)
+          .map(async (e) => {
+            const u = e.userId && userRepo ? await userRepo.findById(e.userId) : null;
+            return { ...e, userName: u?.fullName ?? null };
+          })
+      );
+      return {
+        ...inc,
+        assignedToName: au?.fullName ?? null,
+        openedByName: ou?.fullName ?? null,
+        resolvedByName: ru?.fullName ?? null,
+        events: incEvents,
+      };
+    },
+    async listIncidents({ status = null } = {}) {
+      const list = [...incidents.values()].filter((i) => !status || i.status === status);
+      return Promise.all(list.map((i) => this.findIncidentById(i.id)));
+    },
+    async updateIncident(
+      id,
+      {
+        status = null,
+        assignedTo = undefined,
+        resolutionType = null,
+        resolutionNotes = null,
+        resolvedBy = null,
+        actorId = null,
+        eventType = "STATUS_UPDATED",
+        eventNotes = null,
+      }
+    ) {
+      const inc = incidents.get(id);
+      if (!inc) return null;
+      const now = Date.now();
+      if (status) inc.status = status;
+      if (assignedTo !== undefined) inc.assignedTo = assignedTo;
+      if (resolutionType) inc.resolutionType = resolutionType;
+      if (resolutionNotes) inc.resolutionNotes = resolutionNotes;
+      if (status === "RESOLVED") {
+        inc.resolvedBy = resolvedBy || actorId;
+        inc.resolvedAt = now;
+      }
+      evSeq += 1;
+      events.push({
+        id: evSeq,
+        incidentId: id,
+        userId: actorId,
+        eventType,
+        notes: eventNotes || `Incident updated to ${inc.status}`,
+        timestampMs: now,
+      });
+      return this.findIncidentById(id);
     },
   };
 }

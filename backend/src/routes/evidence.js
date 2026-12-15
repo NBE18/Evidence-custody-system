@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { Router } from "express";
@@ -10,7 +11,9 @@ import {
   requireString,
 } from "../validation.js";
 import {
+  createVaultReplica,
   openDecryptedStream,
+  restorePrimaryFromVerifiedReplica,
   sealEvidenceStream,
   securelyDisposeVaultFile,
 } from "../services/encryptedStorage.js";
@@ -27,6 +30,11 @@ import {
   buildCourtPackageManifest,
   streamCourtPackageZip,
 } from "../services/courtPackageService.js";
+import {
+  assertOfficerAccredited,
+  CAMEROON_EXTERNAL_ENTITIES,
+  evaluateStatutoryReportability,
+} from "../services/securityOpsService.js";
 
 const EVIDENCE_STATUSES = ["IN_CUSTODY", "IN_ANALYSIS", "RELEASED", "DISPOSED"];
 
@@ -37,6 +45,7 @@ export function evidenceRoutes({
   handoverRepo = null,
   tsaRepo = null,
   accessAuditRepo = null,
+  securityOpsRepo = null,
   storageDir,
   fileEncryptionKey,
   chainHmacKey,
@@ -132,8 +141,10 @@ export function evidenceRoutes({
         const description = requireString(req.body, "description", { min: 3, max: 1000 });
         const collectionPlace = requireString(req.body, "collectionPlace", { min: 2, max: 300 });
         const collectionMethod = requireString(req.body, "collectionMethod", { min: 2, max: 300 });
+        assertOfficerAccredited(req.user);
         const deviceInfo = optionalString(req.body, "deviceInfo", { max: 500 });
         const acquisitionNotes = optionalString(req.body, "acquisitionNotes", { max: 1000 });
+        const sealNumber = optionalString(req.body, "sealNumber", { max: 120 });
 
         let retentionUntil = null;
         if (req.body?.retentionUntil) {
@@ -144,12 +155,15 @@ export function evidenceRoutes({
         const evidenceId = await evidenceRepo.nextId();
         const relativePath = `${evidenceId}.enc`;
         const encryptedDest = path.resolve(storageDir, relativePath);
+        const replicaRelativePath = `.replicas/${evidenceId}.replica.enc`;
+        const replicaDest = path.resolve(storageDir, replicaRelativePath);
 
         const sealed = await sealEvidenceStream(
           fs.createReadStream(tempPath),
           encryptedDest,
           fileEncryptionKey
         );
+        createVaultReplica(encryptedDest, replicaDest);
 
         let created;
         try {
@@ -174,6 +188,8 @@ export function evidenceRoutes({
               collectionPlace,
               collectionMethod,
               retentionUntil,
+              sealNumber,
+              replicaPath: replicaRelativePath,
             },
             hmacKey: chainHmacKey,
             signFn,
@@ -181,10 +197,12 @@ export function evidenceRoutes({
         } catch (dbErr) {
           try {
             fs.chmodSync(encryptedDest, 0o600);
+            fs.chmodSync(replicaDest, 0o600);
           } catch {
             // ignore
           }
           fs.rmSync(encryptedDest, { force: true });
+          fs.rmSync(replicaDest, { force: true });
           throw dbErr;
         }
 
@@ -247,6 +265,7 @@ export function evidenceRoutes({
     "/:id/transfer",
     requireRole("ADMIN", "INVESTIGATOR", "ANALYST"),
     async (req, res) => {
+      assertOfficerAccredited(req.user);
       const evidence = await evidenceRepo.findById(req.params.id);
       if (!evidence) throw new HttpError(404, "Evidence not found");
       if (evidence.status === "DISPOSED") {
@@ -273,6 +292,7 @@ export function evidenceRoutes({
       if (recipient.role === "AUDITOR") {
         throw new HttpError(400, "Auditors are read-only and cannot hold physical/digital custody");
       }
+      assertOfficerAccredited(recipient);
 
       const reason = requireString(req.body, "reason", { min: 3, max: 500 });
       const newStatus =
@@ -310,6 +330,7 @@ export function evidenceRoutes({
     "/:id/analyze",
     requireRole("ADMIN", "INVESTIGATOR", "ANALYST"),
     async (req, res) => {
+      assertOfficerAccredited(req.user);
       const evidence = await evidenceRepo.findById(req.params.id);
       if (!evidence) throw new HttpError(404, "Evidence not found");
       if (evidence.status === "DISPOSED") {
@@ -387,6 +408,7 @@ export function evidenceRoutes({
     "/:id/download",
     requireRole("ADMIN", "INVESTIGATOR", "ANALYST"),
     async (req, res) => {
+      assertOfficerAccredited(req.user);
       const evidence = await evidenceRepo.findById(req.params.id);
       if (!evidence) throw new HttpError(404, "Evidence not found");
 
@@ -628,6 +650,10 @@ export function evidenceRoutes({
 
       const fullPath = path.resolve(storageDir, evidence.storagePath);
       const shredded = securelyDisposeVaultFile(fullPath);
+      if (evidence.replicaPath) {
+        const replicaFullPath = path.resolve(storageDir, evidence.replicaPath);
+        securelyDisposeVaultFile(replicaFullPath);
+      }
 
       const disposed = await evidenceRepo.markDisposed({
         evidenceId: evidence.id,
@@ -668,6 +694,355 @@ export function evidenceRoutes({
         shredded,
         trustedTimestamp,
         ...disposed,
+      });
+    }
+  );
+
+  // POST /api/evidence/:id/recover-replica (ADMIN ONLY — CISA Recover from verified isolated replica)
+  router.post(
+    "/:id/recover-replica",
+    requireRole("ADMIN"),
+    async (req, res) => {
+      const evidence = await evidenceRepo.findById(req.params.id);
+      if (!evidence) throw new HttpError(404, "Evidence not found");
+      if (evidence.status === "DISPOSED") {
+        throw new HttpError(410, "Cannot recover a lawfully disposed exhibit");
+      }
+      if (evidence.compromisedAt) {
+        throw new HttpError(
+          409,
+          "Exhibit was formally declared unrecoverable / judicially quarantined"
+        );
+      }
+      if (!evidence.replicaPath) {
+        throw new HttpError(404, "No isolated recovery replica is registered for this exhibit");
+      }
+
+      const reason =
+        optionalString(req.body, "reason", { max: 500 }) ||
+        "Primary disk storage bit-rot / media corruption restored from verified read-only replica";
+
+      const { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
+      const preCheck = await verifyEvidenceIntegrity({
+        evidence,
+        logs,
+        latestAnchor,
+        storageDir,
+        fileEncryptionKey,
+        chainHmacKey,
+      });
+
+      // Under Cameroon Law No. 2010/012 §52, NEVER recover if the PostgreSQL hash chain or Ed25519 signatures were tampered!
+      if (
+        !preCheck.layers.chain.valid ||
+        !preCheck.layers.chain.genesisHashMatch ||
+        !preCheck.layers.signatures.valid
+      ) {
+        throw new HttpError(
+          409,
+          `Replica recovery refused: custody ledger or signature chain is compromised (${preCheck.humanSummary}). Declare exhibit unrecoverable instead.`
+        );
+      }
+
+      const primaryFull = path.resolve(storageDir, evidence.storagePath);
+      const replicaFull = path.resolve(storageDir, evidence.replicaPath);
+      const outcome = await restorePrimaryFromVerifiedReplica(
+        replicaFull,
+        primaryFull,
+        {
+          expectedSha256: evidence.sha256,
+          expectedEncryptedSha256: evidence.encryptedSha256,
+          encryptionIv: evidence.encryptionIv,
+          encryptionTag: evidence.encryptionTag,
+        },
+        fileEncryptionKey
+      );
+
+      if (!outcome.restored) {
+        throw new HttpError(
+          409,
+          `Replica recovery failed: ${outcome.reason}. Consider declaring exhibit unrecoverable under CISA Recover.`
+        );
+      }
+
+      const updated = await evidenceRepo.appendLog({
+        evidenceId: evidence.id,
+        userId: req.user.id,
+        action: "RECOVERED",
+        details: {
+          recoveryMethod: "VERIFIED_ISOLATED_REPLICA",
+          verifiedGenesisSha256: evidence.sha256,
+          verifiedCiphertextSha256: evidence.encryptedSha256,
+          reason,
+          legalBasis: "Law No. 2010/012 §52 (Provable Bit-for-Bit Restoration)",
+        },
+        hmacKey: chainHmacKey,
+        signFn,
+      });
+
+      await recordAccess(
+        req,
+        evidence.id,
+        "RECOVER_REPLICA",
+        `Restored primary vault file from hash-verified isolated replica (${reason})`
+      );
+
+      res.json({
+        recovered: true,
+        verification: outcome.primaryVerification,
+        ...updated,
+      });
+    }
+  );
+
+  // POST /api/evidence/:id/external-release (CISA Recover/Protect — Turnover to Validated Cameroon Entity)
+  router.post(
+    "/:id/external-release",
+    requireRole("ADMIN", "INVESTIGATOR"),
+    async (req, res) => {
+      assertOfficerAccredited(req.user);
+      const evidence = await evidenceRepo.findById(req.params.id);
+      if (!evidence) throw new HttpError(404, "Evidence not found");
+      if (evidence.status === "DISPOSED") {
+        throw new HttpError(410, "Cannot release a lawfully disposed exhibit");
+      }
+      if (evidence.compromisedAt) {
+        throw new HttpError(409, "Cannot release an unrecoverable quarantined exhibit");
+      }
+      if (evidence.externalHolder) {
+        throw new HttpError(
+          409,
+          `Exhibit is already released externally to ${evidence.externalHolder}`
+        );
+      }
+
+      const entityId = requireString(req.body, "entityId", { max: 60 });
+      const entity = CAMEROON_EXTERNAL_ENTITIES.find(
+        (e) => e.id === entityId && e.custodyTurnoverEligible
+      );
+      if (!entity) {
+        throw new HttpError(
+          400,
+          "External recipient must be a validated Cameroon judicial/forensic entity"
+        );
+      }
+
+      const judicialReference = requireString(req.body, "judicialReference", {
+        min: 3,
+        max: 240,
+      });
+      const purpose = requireString(req.body, "purpose", { min: 4, max: 500 });
+
+      const { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
+      const check = await verifyEvidenceIntegrity({
+        evidence,
+        logs,
+        latestAnchor,
+        storageDir,
+        fileEncryptionKey,
+        chainHmacKey,
+      });
+      if (!check.overallValid) {
+        throw new HttpError(
+          409,
+          `Pre-release integrity check failed (${check.humanSummary}). External turnover blocked.`
+        );
+      }
+
+      const updated = await evidenceRepo.appendLog({
+        evidenceId: evidence.id,
+        userId: req.user.id,
+        action: "RELEASED_EXTERNAL",
+        details: {
+          entityId: entity.id,
+          entityName: entity.name,
+          legalBasis: entity.legalBasis,
+          judicialReference,
+          purpose,
+          preReleaseSha256: evidence.sha256,
+        },
+        newStatus: "RELEASED",
+        externalHolder: `${entity.id} — ${entity.name}`,
+        hmacKey: chainHmacKey,
+        signFn,
+      });
+
+      await recordAccess(
+        req,
+        evidence.id,
+        "EXTERNAL_RELEASE",
+        `Released to validated entity ${entity.id} (${judicialReference})`
+      );
+
+      res.json({ releasedExternal: true, entity, ...updated });
+    }
+  );
+
+  // POST /api/evidence/:id/reintegrate (CISA Recover — Acceptance Testing & Hash Verification Gate on Return)
+  router.post(
+    "/:id/reintegrate",
+    requireRole("ADMIN", "INVESTIGATOR"),
+    upload.single("file"),
+    async (req, res) => {
+      const tempPath = req.file?.path;
+      try {
+        assertOfficerAccredited(req.user);
+        const evidence = await evidenceRepo.findById(req.params.id);
+        if (!evidence) throw new HttpError(404, "Evidence not found");
+        if (!evidence.externalHolder) {
+          throw new HttpError(
+            400,
+            "Exhibit is not currently checked out to an external entity"
+          );
+        }
+
+        let returnedSha256 = "";
+        if (tempPath) {
+          const hash = crypto.createHash("sha256");
+          const buf = fs.readFileSync(tempPath);
+          hash.update(buf);
+          returnedSha256 = hash.digest("hex");
+        } else if (typeof req.body?.returnedSha256 === "string") {
+          returnedSha256 = req.body.returnedSha256.trim().toLowerCase();
+        }
+
+        if (!/^[0-9a-f]{64}$/.test(returnedSha256)) {
+          throw new HttpError(
+            400,
+            "Provide either the returned exhibit file or its 64-character SHA-256 digest for acceptance verification"
+          );
+        }
+
+        const acceptanceNotes =
+          optionalString(req.body, "acceptanceNotes", { max: 800 }) ||
+          "Returned exhibit passed bit-for-bit SHA-256 acceptance verification";
+
+        if (returnedSha256 !== evidence.sha256.toLowerCase()) {
+          if (securityOpsRepo) {
+            await securityOpsRepo.upsertAlert({
+              fingerprint: `EXT_MISMATCH:${evidence.id}:${returnedSha256.slice(0, 16)}`,
+              category: "EXTERNAL_REINTEGRATION_FAILURE",
+              severity: "CRITICAL",
+              evidenceId: evidence.id,
+              userId: req.user.id,
+              title: `External reintegration hash mismatch on Exhibit ${evidence.id}`,
+              details: `Exhibit returned from ${evidence.externalHolder} presented SHA-256 ${returnedSha256}, which does NOT match sealed Genesis SHA-256 ${evidence.sha256}. Reintegration blocked.`,
+              legalBasis: "Cameroon Law No. 2010/012 §52 & 2005 Criminal Procedure Code",
+            });
+          }
+          await recordAccess(
+            req,
+            evidence.id,
+            "EXTERNAL_REINTEGRATION_BLOCKED",
+            `Hash mismatch on return from ${evidence.externalHolder}`
+          );
+          throw new HttpError(
+            409,
+            "Reintegration rejected: returned exhibit SHA-256 does NOT match sealed Genesis SHA-256. Critical security alert raised."
+          );
+        }
+
+        const { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
+        const check = await verifyEvidenceIntegrity({
+          evidence,
+          logs,
+          latestAnchor,
+          storageDir,
+          fileEncryptionKey,
+          chainHmacKey,
+        });
+        if (!check.overallValid) {
+          throw new HttpError(
+            409,
+            `Vault integrity check failed during reintegration (${check.humanSummary})`
+          );
+        }
+
+        const previousExternal = evidence.externalHolder;
+        const updated = await evidenceRepo.appendLog({
+          evidenceId: evidence.id,
+          userId: req.user.id,
+          action: "REINTEGRATED",
+          details: {
+            returnedFrom: previousExternal,
+            verifiedSha256: returnedSha256,
+            acceptanceTestPassed: true,
+            acceptanceNotes,
+          },
+          newStatus: "IN_CUSTODY",
+          externalHolder: null,
+          hmacKey: chainHmacKey,
+          signFn,
+        });
+
+        await recordAccess(
+          req,
+          evidence.id,
+          "EXTERNAL_REINTEGRATE",
+          `Reintegrated exhibit from ${previousExternal} after SHA-256 acceptance test`
+        );
+
+        res.json({ reintegrated: true, ...updated });
+      } finally {
+        if (tempPath) fs.rmSync(tempPath, { force: true });
+      }
+    }
+  );
+
+  // POST /api/evidence/:id/decommission (ADMIN ONLY — CISA Recover: formal declaration of unrecoverable chain loss)
+  router.post(
+    "/:id/decommission",
+    requireRole("ADMIN"),
+    async (req, res) => {
+      const evidence = await evidenceRepo.findById(req.params.id);
+      if (!evidence) throw new HttpError(404, "Evidence not found");
+      if (evidence.status === "DISPOSED") {
+        throw new HttpError(409, "Exhibit is already disposed");
+      }
+      if (evidence.compromisedAt) {
+        throw new HttpError(409, "Exhibit is already declared unrecoverable");
+      }
+
+      const reason = requireString(req.body, "reason", { min: 5, max: 1000 });
+      const result = await evidenceRepo.markCompromised({
+        evidenceId: evidence.id,
+        userId: req.user.id,
+        reason,
+        hmacKey: chainHmacKey,
+        signFn,
+      });
+
+      let incident = null;
+      if (securityOpsRepo) {
+        const rep = evaluateStatutoryReportability({
+          category: "COMPROMISED_EXHIBIT",
+          severity: "CRITICAL",
+          evidenceId: evidence.id,
+        });
+        incident = await securityOpsRepo.createIncident({
+          evidenceId: evidence.id,
+          category: "COMPROMISED_EXHIBIT",
+          severity: "CRITICAL",
+          title: `Exhibit ${evidence.id} declared unrecoverable / judicially quarantined`,
+          description: reason,
+          reportable: rep.reportable,
+          reportingBodies: rep.reportingBodies,
+          assignedTo: req.user.id,
+          openedBy: req.user.id,
+        });
+      }
+
+      await recordAccess(
+        req,
+        evidence.id,
+        "DECLARE_UNRECOVERABLE",
+        `Declared unrecoverable / quarantined under 2005 CPC & Law 2010/012: ${reason}`
+      );
+
+      res.json({
+        decommissioned: true,
+        incident,
+        ...result,
       });
     }
   );

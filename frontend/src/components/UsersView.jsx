@@ -9,6 +9,8 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("INVESTIGATOR");
+  const [accreditationRef, setAccreditationRef] = useState("");
+  const [accreditationDate, setAccreditationDate] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -17,10 +19,17 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
     setError("");
     setSaving(true);
     try {
-      await onCreateUser({ fullName, email, password, role });
+      const payload = { fullName, email, password, role };
+      if (accreditationRef.trim()) payload.accreditationRef = accreditationRef.trim();
+      if (accreditationDate) {
+        payload.accreditationExpiresAt = Date.parse(`${accreditationDate}T23:59:59Z`);
+      }
+      await onCreateUser(payload);
       setFullName("");
       setEmail("");
       setPassword("");
+      setAccreditationRef("");
+      setAccreditationDate("");
       setShowCreate(false);
     } catch (err) {
       setError(err.message);
@@ -28,6 +37,16 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
       setSaving(false);
     }
   }
+
+  function renewOneYear(u) {
+    const oneYear = Date.now() + 365 * 24 * 60 * 60 * 1000;
+    onUpdateUser(u.id, {
+      accreditationRef: u.accreditationRef || `OPJ-CM-${new Date().getFullYear()}`,
+      accreditationExpiresAt: oneYear,
+    });
+  }
+
+  const now = Date.now();
 
   return (
     <div className="panel">
@@ -45,6 +64,7 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
               <th>Officer Name</th>
               <th>Email</th>
               <th>Role</th>
+              <th>OPJ / Forensic Accreditation</th>
               <th>Ed25519 Key Fingerprint</th>
               <th>Status</th>
               <th>Controls</th>
@@ -53,21 +73,58 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
           <tbody>
             {users.map((u) => {
               const isSelf = u.id === currentUser.id;
+              const isExpired =
+                u.accreditationExpiresAt && Number(u.accreditationExpiresAt) < now;
               return (
                 <tr key={u.id}>
                   <td>
-                    <strong>{u.fullName}</strong> {isSelf && <span style={{ color: "var(--ink-muted)" }}>(you)</span>}
+                    <strong>{u.fullName}</strong>{" "}
+                    {isSelf && <span style={{ color: "var(--ink-muted)" }}>(you)</span>}
                   </td>
                   <td className="mono">{u.email}</td>
                   <td>
                     <span className="tag">{u.role}</span>
                   </td>
+                  <td>
+                    {isExpired ? (
+                      <div>
+                        <span className="tag tag-breach">EXPIRED</span>
+                        <div className="mono" style={{ fontSize: 11, marginTop: 2 }}>
+                          {u.accreditationRef || "OPJ"} ·{" "}
+                          {new Date(Number(u.accreditationExpiresAt))
+                            .toISOString()
+                            .slice(0, 10)}
+                        </div>
+                      </div>
+                    ) : u.accreditationRef || u.accreditationExpiresAt ? (
+                      <div>
+                        <span className="tag tag-ok">VALIDATED</span>
+                        <div className="mono" style={{ fontSize: 11, marginTop: 2 }}>
+                          {u.accreditationRef || "OPJ"}
+                          {u.accreditationExpiresAt
+                            ? ` · exp ${new Date(Number(u.accreditationExpiresAt))
+                                .toISOString()
+                                .slice(0, 10)}`
+                            : ""}
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                        Active standing
+                      </span>
+                    )}
+                  </td>
                   <td
                     className="mono"
                     style={{ fontSize: 11.5, color: "var(--ink-muted)" }}
-                    title={u.keyFingerprint || "Ed25519 key pair provisioned automatically on first custody action"}
+                    title={
+                      u.keyFingerprint ||
+                      "Ed25519 key pair provisioned automatically on first custody action"
+                    }
                   >
-                    {u.keyFingerprint ? `${u.keyFingerprint.slice(0, 16)}…` : "Pending first sign"}
+                    {u.keyFingerprint
+                      ? `${u.keyFingerprint.slice(0, 16)}…`
+                      : "Pending first sign"}
                   </td>
                   <td>
                     <span className={`tag ${u.isActive ? "tag-ok" : "tag-breach"}`}>
@@ -75,28 +132,39 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
                     </span>
                   </td>
                   <td>
-                    {!isSelf && (
-                      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                        <select
-                          className="control-select"
-                          aria-label={`Role for ${u.fullName}`}
-                          value={u.role}
-                          onChange={(e) => onUpdateUser(u.id, { role: e.target.value })}
-                        >
-                          {ROLES.map((r) => (
-                            <option key={r} value={r}>
-                              {r}
-                            </option>
-                          ))}
-                        </select>
+                    <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                      {!isSelf && (
+                        <>
+                          <select
+                            className="control-select"
+                            aria-label={`Role for ${u.fullName}`}
+                            value={u.role}
+                            onChange={(e) => onUpdateUser(u.id, { role: e.target.value })}
+                          >
+                            {ROLES.map((r) => (
+                              <option key={r} value={r}>
+                                {r}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => onUpdateUser(u.id, { isActive: !u.isActive })}
+                          >
+                            {u.isActive ? "Disable" : "Re-enable"}
+                          </button>
+                        </>
+                      )}
+                      {u.role !== "AUDITOR" && (
                         <button
                           className="btn btn-secondary btn-sm"
-                          onClick={() => onUpdateUser(u.id, { isActive: !u.isActive })}
+                          title="Validate / renew officer OPJ or forensic accreditation for 1 year"
+                          onClick={() => renewOneYear(u)}
                         >
-                          {u.isActive ? "Disable" : "Re-enable"}
+                          {isExpired ? "Renew OPJ" : "Certify +1yr"}
                         </button>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </td>
                 </tr>
               );
@@ -146,15 +214,33 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
                     onChange={(e) => setPassword(e.target.value)}
                   />
                 </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div className="field">
+                    <label>Assigned role *</label>
+                    <select value={role} onChange={(e) => setRole(e.target.value)}>
+                      {ROLES.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Accreditation expiry (optional)</label>
+                    <input
+                      type="date"
+                      value={accreditationDate}
+                      onChange={(e) => setAccreditationDate(e.target.value)}
+                    />
+                  </div>
+                </div>
                 <div className="field">
-                  <label>Assigned role *</label>
-                  <select value={role} onChange={(e) => setRole(e.target.value)}>
-                    {ROLES.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
+                  <label>OPJ / Sworn Forensic Expert Reference (2005 CPC)</label>
+                  <input
+                    value={accreditationRef}
+                    onChange={(e) => setAccreditationRef(e.target.value)}
+                    placeholder="OPJ-CM-2026-DGSN-084 / Expert Cour d'Appel"
+                  />
                 </div>
               </div>
               <div className="modal-footer">

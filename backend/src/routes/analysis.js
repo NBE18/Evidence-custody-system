@@ -6,6 +6,7 @@ import {
   runForensicAnalysis,
 } from "../services/logAnalysisRunner.js";
 import { signAsOfficer } from "../services/ed25519Service.js";
+import { assertOfficerAccredited } from "../services/securityOpsService.js";
 
 export function analysisRoutes({
   evidenceRepo,
@@ -32,6 +33,7 @@ export function analysisRoutes({
     "/run",
     requireRole("ADMIN", "INVESTIGATOR", "ANALYST"),
     async (req, res) => {
+      assertOfficerAccredited(req.user);
       const evidenceId = requireString(req.body, "evidenceId", { max: 40 });
       const toolId = requireString(req.body, "toolId", { max: 40 });
 
@@ -76,6 +78,7 @@ export function analysisRoutes({
     "/seal",
     requireRole("ADMIN", "INVESTIGATOR", "ANALYST"),
     async (req, res) => {
+      assertOfficerAccredited(req.user);
       const evidenceId = requireString(req.body, "evidenceId", { max: 40 });
       const toolName = requireString(req.body, "toolName", { max: 120 });
       const outputSha256 = requireString(req.body, "outputSha256", { min: 64, max: 64 });

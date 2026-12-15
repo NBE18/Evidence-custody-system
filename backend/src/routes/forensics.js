@@ -9,6 +9,7 @@ import {
   runExifToolAnalysis,
 } from "../services/imageForensicsService.js";
 import { signAsOfficer } from "../services/ed25519Service.js";
+import { assertOfficerAccredited } from "../services/securityOpsService.js";
 
 export function forensicsRoutes({
   evidenceRepo,
@@ -41,7 +42,8 @@ export function forensicsRoutes({
     }
   }
 
-  async function loadContext(evidenceId) {
+  async function loadContext(evidenceId, user = null) {
+    if (user) assertOfficerAccredited(user);
     const evidence = await evidenceRepo.findById(evidenceId);
     if (!evidence) throw new HttpError(404, "Exhibit not found");
     if (evidence.status === "DISPOSED") {
@@ -69,7 +71,7 @@ export function forensicsRoutes({
     requireRole("ADMIN", "INVESTIGATOR", "ANALYST"),
     async (req, res) => {
       const evidenceId = requireString(req.body, "evidenceId", { max: 40 });
-      const ctx = await loadContext(evidenceId);
+      const ctx = await loadContext(evidenceId, req.user);
       const result = await runExifToolAnalysis(ctx);
       await logScan(req, evidenceId, "ExifTool");
       res.json(result);
@@ -82,7 +84,7 @@ export function forensicsRoutes({
     requireRole("ADMIN", "INVESTIGATOR", "ANALYST"),
     async (req, res) => {
       const evidenceId = requireString(req.body, "evidenceId", { max: 40 });
-      const ctx = await loadContext(evidenceId);
+      const ctx = await loadContext(evidenceId, req.user);
       const result = await runErrorLevelAnalysis(ctx, {
         quality: req.body?.quality,
         scale: req.body?.scale,
@@ -99,7 +101,7 @@ export function forensicsRoutes({
     requireRole("ADMIN", "INVESTIGATOR", "ANALYST"),
     async (req, res) => {
       const evidenceId = requireString(req.body, "evidenceId", { max: 40 });
-      const ctx = await loadContext(evidenceId);
+      const ctx = await loadContext(evidenceId, req.user);
       const result = await runBinaryTrailerInspection(ctx);
       await logScan(req, evidenceId, "BinaryTrailer");
       res.json(result);
@@ -122,7 +124,7 @@ export function forensicsRoutes({
           ? req.body.parameters
           : {};
 
-      const ctx = await loadContext(evidenceId);
+      const ctx = await loadContext(evidenceId, req.user);
       const integrity = await verifyEvidenceIntegrity(ctx);
       if (!integrity.overallValid) {
         throw new HttpError(
