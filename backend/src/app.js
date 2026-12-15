@@ -3,8 +3,17 @@ import express from "express";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { authenticate, HttpError } from "./middleware/auth.js";
-import { createLoginRateLimiter, securityHeaders } from "./middleware/security.js";
+import {
+  authenticate,
+  createTokenRevocationStore,
+  HttpError,
+} from "./middleware/auth.js";
+import {
+  createAccountLockoutTracker,
+  createLoginRateLimiter,
+  rejectPrototypePollution,
+  securityHeaders,
+} from "./middleware/security.js";
 import { authRoutes } from "./routes/auth.js";
 import { userRoutes } from "./routes/users.js";
 import { caseRoutes } from "./routes/cases.js";
@@ -38,15 +47,19 @@ export function createApp({
   verifyGoogleToken = null,
   corsOrigin = "http://localhost:5173",
   loginRateLimit = { windowMs: 15 * 60 * 1000, maxAttempts: 10 },
+  accountLockout = { maxFailures: 5, lockoutMs: 15 * 60 * 1000 },
 }) {
   const app = express();
   app.disable("x-powered-by");
   app.use(securityHeaders);
   app.use(cors({ origin: corsOrigin }));
   app.use(express.json({ limit: "100kb" }));
+  app.use(rejectPrototypePollution);
 
-  const auth = authenticate({ userRepo, jwtSecret });
+  const revocationStore = createTokenRevocationStore();
+  const auth = authenticate({ userRepo, jwtSecret, revocationStore });
   const loginLimiter = createLoginRateLimiter(loginRateLimit);
+  const lockoutTracker = createAccountLockoutTracker(accountLockout);
 
   app.get("/api/health", (req, res) => res.json({ status: "ok" }));
   app.use(
@@ -57,6 +70,9 @@ export function createApp({
       jwtExpiresIn,
       authenticate: auth,
       loginLimiter,
+      accountLockout: lockoutTracker,
+      revocationStore,
+      accessAuditRepo,
       googleClientId,
       allowGoogleSandbox,
       verifyGoogleToken,

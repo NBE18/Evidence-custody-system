@@ -77,6 +77,7 @@ export const api = {
     request("/api/auth/register", { method: "POST", body: payload, auth: false }),
   loginWithGoogle: (payload) =>
     request("/api/auth/google", { method: "POST", body: payload, auth: false }),
+  logout: () => request("/api/auth/logout", { method: "POST" }),
   me: () => request("/api/auth/me"),
 
   // Public zero-login courtroom verifier

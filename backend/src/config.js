@@ -11,6 +11,8 @@ function required(name) {
 }
 
 export function loadConfig() {
+  const isProd = process.env.NODE_ENV === "production";
+  const googleClientId = process.env.GOOGLE_CLIENT_ID || "";
   return {
     port: Number(process.env.PORT || 4000),
     databaseUrl: required("DATABASE_URL"),
@@ -20,8 +22,9 @@ export function loadConfig() {
     fileEncryptionKey: required("FILE_ENCRYPTION_KEY"),
     storageDir: process.env.STORAGE_DIR || path.resolve(__dirname, "../storage"),
     corsOrigin: process.env.CORS_ORIGIN || "http://localhost:5173",
-    googleClientId: process.env.GOOGLE_CLIENT_ID || "",
+    googleClientId,
+    // Google Sandbox mode is strictly prohibited in production environments
     allowGoogleSandbox:
-      !process.env.GOOGLE_CLIENT_ID && process.env.ALLOW_GOOGLE_SANDBOX !== "false",
+      !isProd && !googleClientId && process.env.ALLOW_GOOGLE_SANDBOX !== "false",
   };
 }

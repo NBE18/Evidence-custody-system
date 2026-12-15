@@ -121,7 +121,12 @@ export function App() {
     await handleAuthSuccess(res);
   }
 
-  function handleLogout() {
+  async function handleLogout() {
+    try {
+      if (getSavedToken()) await api.logout();
+    } catch {
+      // Ignore network/expiry errors on logout; always clear client session
+    }
     saveToken(null);
     setUser(null);
     setOverview(null);
