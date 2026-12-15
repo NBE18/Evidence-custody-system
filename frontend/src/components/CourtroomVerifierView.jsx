@@ -72,13 +72,13 @@ export function CourtroomVerifierView({ t, standalone = false, onBackToLogin }) 
             borderBottom: "1px solid var(--border)",
           }}
         >
-          <div>
-            <div className="wordmark">
-              <span className="wordmark-dot" />
-              {t.appTitle} · PUBLIC COURTROOM VERIFIER
-            </div>
-            <div className="mono" style={{ color: "var(--ink-muted)", marginTop: 2 }}>
-              {t.standardBadge}
+          <div className="brand-lockup">
+            <img src="/logo-mark.png" alt="DECCS Emblem" className="brand-logo-mark" />
+            <div>
+              <div className="wordmark">{t.appTitle} · PUBLIC COURTROOM VERIFIER</div>
+              <div className="mono" style={{ color: "var(--ink-muted)", marginTop: 2 }}>
+                {t.standardBadge}
+              </div>
             </div>
           </div>
           <button className="btn btn-secondary btn-sm" onClick={onBackToLogin}>

@@ -2036,3 +2036,41 @@ tbody tr:hover td {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ==========================================================================
+   Official DECCS Republic of Cameroon Logo Lockups
+   ========================================================================== */
+.brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-logo-mark {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
+}
+
+.brand-logo-mark-sm {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
+}
+
+.login-brand-hero {
+  margin-bottom: var(--space-5);
+}
+
+.login-full-logo {
+  height: 92px;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  display: block;
+}

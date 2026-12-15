@@ -206,11 +206,13 @@ export function App() {
     <div className="app-layout">
       <aside className="sidebar">
         <div className="sidebar-head">
-          <div className="wordmark">
-            <span className="wordmark-dot" />
-            {t.appTitle}
+          <div className="brand-lockup">
+            <img src="/logo-mark.png" alt="DECCS Cameroon Emblem" className="brand-logo-mark" />
+            <div>
+              <div className="wordmark">{t.appTitle}</div>
+              <div className="sidebar-sub">Republic of Cameroon</div>
+            </div>
           </div>
-          <div className="sidebar-sub">ISO/IEC 27037 Archive</div>
         </div>
 
         <nav className="nav-list" aria-label="Primary navigation">

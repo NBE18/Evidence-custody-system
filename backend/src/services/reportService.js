@@ -1,5 +1,11 @@
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
 import QRCode from "qrcode";
 import PDFDocument from "pdfkit";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const LOGO_MARK_PATH = path.resolve(__dirname, "../assets/logo-mark.png");
 
 /**
  * Generates a compact forensic QR verification payload & PNG data URL.
@@ -62,23 +68,32 @@ export async function buildCustodyReportPdf({
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
 
-    // Header banner
+    // Header banner with Republic of Cameroon DECCS emblem
     doc.rect(45, 40, 505, 68).fill("#0f172a");
+    const hasLogo = fs.existsSync(LOGO_MARK_PATH);
+    const textLeft = hasLogo ? 108 : 58;
+    if (hasLogo) {
+      doc.image(LOGO_MARK_PATH, 55, 50, { fit: [44, 48] });
+    }
     doc
       .fillColor("#ffffff")
       .font("Helvetica-Bold")
-      .fontSize(15)
-      .text("DIGITAL EVIDENCE CHAIN OF CUSTODY CERTIFICATE", 58, 54);
+      .fontSize(14)
+      .text("DIGITAL EVIDENCE CHAIN OF CUSTODY CERTIFICATE", textLeft, 53);
     doc
       .font("Helvetica")
-      .fontSize(9)
+      .fontSize(8.5)
       .fillColor("#cbd5e1")
       .text(
-        "Standard Reference: ISO/IEC 27037 & Cameroon Law No. 2010/012 on Cybersecurity and Cybercriminality",
-        58,
-        74
+        "Republic of Cameroon · ISO/IEC 27037 & Law No. 2010/012 on Cybersecurity and Cybercriminality",
+        textLeft,
+        73
       )
-      .text(`Generated: ${formatDate(Date.now())}  |  Requested by: ${generatedBy.fullName} (${generatedBy.role})`, 58, 88);
+      .text(
+        `Generated: ${formatDate(Date.now())}  |  Requested by: ${generatedBy.fullName} (${generatedBy.role})`,
+        textLeft,
+        87
+      );
 
     // QR Code top-right below header
     doc.image(pngBuffer, 445, 118, { width: 100 });

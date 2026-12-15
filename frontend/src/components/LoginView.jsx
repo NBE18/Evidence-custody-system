@@ -215,6 +215,14 @@ export function LoginView({
             </div>
           </div>
 
+          <div className="login-brand-hero">
+            <img
+              src="/logo-full.png"
+              alt="Chain of Custody — Digital Evidence System, Republic of Cameroon"
+              className="login-full-logo"
+            />
+          </div>
+
           <h1 className="login-title">{t.loginHeading}</h1>
           <p className="login-lead">{t.loginSubheading}</p>
 
@@ -291,7 +299,7 @@ export function LoginView({
         <div className="login-form-inner">
           <div className="login-form-header">
             <div className="wordmark">
-              <span className="wordmark-dot" />
+              <img src="/logo-mark.png" alt="DECCS Emblem" className="brand-logo-mark-sm" />
               {t.appTitle}
             </div>
             <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-muted)" }}>

@@ -187,6 +187,7 @@ export function EvidenceDossierModal({
       <html>
         <head><title>Evidence Label ${ev.id}</title></head>
         <body style="font-family: monospace; padding: 20px; text-align: center; border: 2px solid #000; margin: 16px;">
+          <img src="${window.location.origin}/logo-mark.png" style="width:46px;height:46px;margin-bottom:6px;" />
           <h2 style="margin:0 0 4px;">DIGITAL EVIDENCE SEAL</h2>
           <div style="font-size:12px;margin-bottom:10px;">ISO/IEC 27037 · Law No. 2010/012</div>
           <img src="${dossier.qrDataUrl}" style="width:190px;height:190px;" />
