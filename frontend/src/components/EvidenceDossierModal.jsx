@@ -10,6 +10,9 @@ import {
   ArrowRight,
   Unlink,
   Terminal,
+  PackageCheck,
+  Trash2,
+  KeyRound,
 } from "lucide-react";
 import { api } from "../api.js";
 
@@ -54,6 +57,8 @@ export function EvidenceDossierModal({
   const [reason, setReason] = useState("");
   const [tool, setTool] = useState("Autopsy 4.21 / Cellebrite Physical Analyzer");
   const [findings, setFindings] = useState("");
+  const [disposalAuthority, setDisposalAuthority] = useState("");
+  const [disposalReason, setDisposalReason] = useState("");
   const [copiedKey, setCopiedKey] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -154,6 +159,50 @@ export function EvidenceDossierModal({
     }
   }
 
+  async function handleCourtPackage() {
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      await api.downloadCourtPackage(evidenceId);
+      setNotice(
+        "Bilingual Court Package (.zip) exported — includes raw exhibit, manifest.json (Ed25519 & RFC 3161), and EN/FR Court Report PDF."
+      );
+      const refreshed = await api.getEvidence(evidenceId);
+      setDossier(refreshed);
+      onMutated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDispose(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.disposeEvidence(evidenceId, {
+        authority: disposalAuthority,
+        reason: disposalReason,
+      });
+      setDisposalAuthority("");
+      setDisposalReason("");
+      setActionMode(null);
+      setNotice(
+        "Law No. 2024/017 Secure Disposal completed: vault file crypto-shredded, PII anonymized, and Ed25519 DISPOSED block sealed."
+      );
+      await loadAll();
+      onMutated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleProofBundle() {
     setError("");
     try {
@@ -212,13 +261,17 @@ export function EvidenceDossierModal({
 
   const ev = dossier?.evidence;
   const logs = dossier?.custodyLog || [];
+  const tsaRecords = dossier?.trustedTimestamps || [];
+  const isDisposed = ev?.status === "DISPOSED";
   const isCustodianOrAdmin =
-    ev && (user.role === "ADMIN" || ev.currentHolder === user.id);
-  const canDownloadFile = user.role !== "AUDITOR";
+    ev && !isDisposed && (user.role === "ADMIN" || ev.currentHolder === user.id);
+  const canDownloadFile = user.role !== "AUDITOR" && !isDisposed;
 
   const fileLayerOk = verification?.layers?.file?.intact;
   const chainLayerOk = verification?.layers?.chain?.valid;
   const genesisOk = verification?.layers?.chain?.genesisHashMatch;
+  const sigLayer = verification?.layers?.signatures;
+  const sigLayerOk = sigLayer ? sigLayer.valid : true;
   const brokenLogId = verification?.layers?.chain?.brokenAt;
 
   return (
@@ -253,7 +306,21 @@ export function EvidenceDossierModal({
           {ev && (
             <>
               <div className="toolbar-row">
-                <button className="btn btn-primary btn-sm" onClick={handlePdf}>
+                <button
+                  className="btn btn-primary btn-sm"
+                  disabled={busy || isDisposed || !verification?.overallValid}
+                  title={
+                    isDisposed
+                      ? "Raw exhibit was lawfully disposed under Law No. 2024/017"
+                      : !verification?.overallValid
+                      ? "Quarantined — resolve integrity failure before packaging for court"
+                      : "Download Bilingual Court Package (.zip: Exhibit + manifest.json + EN Affidavit / FR Procès-Verbal PDF)"
+                  }
+                  onClick={handleCourtPackage}
+                >
+                  <PackageCheck size={13} /> Court Package (.zip)
+                </button>
+                <button className="btn btn-secondary btn-sm" onClick={handlePdf}>
                   <FileText size={13} /> {t.exportPdfBtn}
                 </button>
                 <button className="btn btn-secondary btn-sm" onClick={handleProofBundle}>
@@ -270,13 +337,15 @@ export function EvidenceDossierModal({
                 {onOpenLogAnalysis && (
                   <button
                     className="btn btn-secondary btn-sm"
-                    disabled={!verification?.overallValid || user.role === "AUDITOR"}
+                    disabled={isDisposed || !verification?.overallValid || user.role === "AUDITOR"}
                     title={
-                      !verification?.overallValid
-                        ? "Blocked — exhibit is tampered or quarantined; forensic log analysis cannot run"
+                      isDisposed
+                        ? "Exhibit was lawfully disposed under Law No. 2024/017"
+                        : !verification?.overallValid
+                        ? "Blocked — exhibit is tampered or quarantined; forensic analysis cannot run"
                         : user.role === "AUDITOR"
-                        ? "Read-only Auditors cannot execute forensic log scans"
-                        : "Open this exhibit in the isolated Forensic Log Analysis Lab"
+                        ? "Read-only Auditors cannot execute forensic scans"
+                        : "Open this exhibit in the isolated Forensic Lab"
                     }
                     onClick={() => onOpenLogAnalysis(ev.id)}
                   >
@@ -306,6 +375,17 @@ export function EvidenceDossierModal({
                 <button className="btn btn-secondary btn-sm" onClick={handlePrintQr}>
                   <Printer size={13} /> {t.printQrBtn}
                 </button>
+                {user.role === "ADMIN" && !isDisposed && (
+                  <button
+                    className="btn btn-danger btn-sm"
+                    onClick={() =>
+                      setActionMode(actionMode === "dispose" ? null : "dispose")
+                    }
+                    title="Law No. 2024/017 Retention & Crypto-Shredding Disposal"
+                  >
+                    <Trash2 size={13} /> Secure Disposal
+                  </button>
+                )}
               </div>
 
               {actionMode === "transfer" && (
@@ -419,6 +499,64 @@ export function EvidenceDossierModal({
                 </form>
               )}
 
+              {actionMode === "dispose" && user.role === "ADMIN" && !isDisposed && (
+                <form
+                  className="inline-drawer"
+                  style={{ borderColor: "var(--status-breach)" }}
+                  onSubmit={handleDispose}
+                >
+                  <strong
+                    style={{
+                      display: "block",
+                      marginBottom: 6,
+                      fontSize: 13,
+                      color: "var(--status-breach)",
+                    }}
+                  >
+                    Law No. 2024/017 — Retention &amp; Secure Crypto-Shredding Disposal
+                  </strong>
+                  <p style={{ fontSize: 12, color: "var(--ink-muted)", margin: "0 0 12px" }}>
+                    Irreversibly overwrites and deletes the encrypted vault file, clears GCM
+                    parameters, and redacts personal metadata while preserving the anonymized
+                    cryptographic custody chain as legal proof of lawful disposal.
+                  </p>
+                  <div className="field">
+                    <label>Judicial Authority / Disposal Order Reference *</label>
+                    <input
+                      required
+                      minLength={3}
+                      value={disposalAuthority}
+                      onChange={(e) => setDisposalAuthority(e.target.value)}
+                      placeholder="e.g. TGI Yaounde Order No. 2026-0412 / Parquet Directive"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Statutory Disposal Reason *</label>
+                    <textarea
+                      rows={2}
+                      required
+                      minLength={5}
+                      value={disposalReason}
+                      onChange={(e) => setDisposalReason(e.target.value)}
+                      placeholder="Retention deadline expired per Law No. 2024/017 — no further judicial proceedings."
+                    />
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button type="submit" className="btn btn-danger btn-sm" disabled={busy}>
+                      <Trash2 size={13} />
+                      {busy ? "Shredding vault..." : "Confirm Crypto-Shred & Seal DISPOSED"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setActionMode(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+
               {/* Verification Status & 3-Layer Table */}
               <div style={{ marginBottom: 20 }}>
                 <div
@@ -460,12 +598,17 @@ export function EvidenceDossierModal({
                 </div>
 
                 {verification && (
-                  <div className="layer-grid">
+                  <div
+                    className="layer-grid"
+                    style={{ gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))" }}
+                  >
                     <div className={`layer-cell ${fileLayerOk ? "ok" : "bad"}`}>
                       <strong>{t.layer1Title}</strong>
                       <div>
                         {fileLayerOk
-                          ? "Pass — GCM tag and decrypted SHA-256 match"
+                          ? verification.layers.file.status === "LAWFULLY_DISPOSED"
+                            ? "Lawfully disposed — crypto-shredded (Law 2024/017)"
+                            : "Pass — read-only vault, GCM tag & SHA-256 match"
                           : `Failed — ${verification.layers.file.status} (${verification.layers.file.reason})`}
                       </div>
                     </div>
@@ -485,6 +628,14 @@ export function EvidenceDossierModal({
                         {genesisOk
                           ? "Pass — matches genesis block #1 and anchor"
                           : "Failed — evidence.sha256 differs from genesis block #1"}
+                      </div>
+                    </div>
+                    <div className={`layer-cell ${sigLayerOk ? "ok" : "bad"}`}>
+                      <strong>Layer 4 · Ed25519 Signatures</strong>
+                      <div>
+                        {sigLayerOk
+                          ? `Pass — ${sigLayer?.signedEntries ?? 0} signed / ${logs.length} blocks verified`
+                          : `Failed — forged signature at entry #${sigLayer?.invalidEntries?.join(", #")}`}
                       </div>
                     </div>
                   </div>
@@ -551,6 +702,14 @@ export function EvidenceDossierModal({
                   ["Original MD5", ev.md5 || "—"],
                   ["Vault AES-GCM SHA-256", ev.encryptedSha256],
                   ["Latest Chain Anchor", dossier.latestAnchor?.entryHash || "—"],
+                  ...(tsaRecords[0]
+                    ? [
+                        [
+                          "RFC 3161 UTC Stamp",
+                          `${tsaRecords[0].stampedAtUtc} · ${tsaRecords[0].tsaProvider}`,
+                        ],
+                      ]
+                    : []),
                 ].map(([label, val]) => (
                   <div className="digest-row" key={label}>
                     <span className="digest-label">{label}</span>
@@ -614,6 +773,22 @@ export function EvidenceDossierModal({
                           <span className={`tag ${isBroken ? "tag-breach" : ""}`}>
                             {entry.action}
                           </span>
+                          {entry.actorSignature && (
+                            <span
+                              className={`tag ${
+                                sigLayer?.invalidEntries?.includes(entry.id)
+                                  ? "tag-breach"
+                                  : "tag-ok"
+                              }`}
+                              title={`Ed25519 Key FP: ${entry.actorPublicKeyFp || "verified"}`}
+                              style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                            >
+                              <KeyRound size={10} />
+                              {sigLayer?.invalidEntries?.includes(entry.id)
+                                ? "Sig Invalid"
+                                : "Ed25519 Signed"}
+                            </span>
+                          )}
                           {isBroken && (
                             <span className="tag tag-breach">Tamper detected here</span>
                           )}

@@ -186,6 +186,7 @@ test("ATTACK 1: flipping 1 bit in encrypted vault file on disk is caught by GCM 
   const ev = intake.body.evidence;
 
   const encFile = path.join(storageDir, ev.storagePath);
+  fs.chmodSync(encFile, 0o600); // attacker elevates permissions to mutate read-only vault file
   const bytes = fs.readFileSync(encFile);
   bytes[0] ^= 0x01; // flip 1 bit on disk
   fs.writeFileSync(encFile, bytes);

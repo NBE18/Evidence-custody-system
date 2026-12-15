@@ -86,8 +86,71 @@ export async function createEmbeddedPostgres(dataDir = undefined) {
         ) THEN
           ALTER TYPE custody_action ADD VALUE 'IMAGE_FORENSICS_EXECUTED';
         END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_enum e
+          JOIN pg_type t ON t.oid = e.enumtypid
+          WHERE t.typname = 'custody_action' AND e.enumlabel = 'DISPOSED'
+        ) THEN
+          ALTER TYPE custody_action ADD VALUE 'DISPOSED';
+        END IF;
       END $$;
       ALTER TABLE cases ADD COLUMN IF NOT EXISTS cited_articles JSONB NOT NULL DEFAULT '[]'::jsonb;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS public_key_pem TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS private_key_enc TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS key_fingerprint CHAR(64);
+      ALTER TABLE evidence ADD COLUMN IF NOT EXISTS retention_until BIGINT;
+      ALTER TABLE evidence ADD COLUMN IF NOT EXISTS disposed_at BIGINT;
+      ALTER TABLE evidence ADD COLUMN IF NOT EXISTS disposed_by UUID REFERENCES users(id);
+      ALTER TABLE evidence ADD COLUMN IF NOT EXISTS disposal_authority TEXT;
+      ALTER TABLE custody_log ADD COLUMN IF NOT EXISTS actor_signature TEXT;
+      ALTER TABLE custody_log ADD COLUMN IF NOT EXISTS actor_public_key_fp CHAR(64);
+      ALTER TABLE custody_handovers ADD COLUMN IF NOT EXISTS releaser_signature TEXT;
+      ALTER TABLE custody_handovers ADD COLUMN IF NOT EXISTS recipient_signature TEXT;
+
+      CREATE OR REPLACE FUNCTION block_log_changes() RETURNS trigger AS $$
+      BEGIN
+          RAISE EXCEPTION '% is append-only: % is not allowed', TG_TABLE_NAME, TG_OP;
+      END;
+      $$ LANGUAGE plpgsql;
+
+      CREATE TABLE IF NOT EXISTS trusted_timestamps (
+          id             BIGSERIAL PRIMARY KEY,
+          target_type    TEXT        NOT NULL,
+          target_id      TEXT        NOT NULL,
+          digest_sha256  CHAR(64)    NOT NULL,
+          tsa_provider   TEXT        NOT NULL,
+          tsa_token_b64  TEXT        NOT NULL,
+          stamped_at_utc TEXT        NOT NULL,
+          verified       BOOLEAN     NOT NULL DEFAULT TRUE,
+          created_at     BIGINT      NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_trusted_timestamps_target ON trusted_timestamps (target_type, target_id, id DESC);
+      DROP TRIGGER IF EXISTS trusted_timestamps_no_update ON trusted_timestamps;
+      CREATE TRIGGER trusted_timestamps_no_update
+          BEFORE UPDATE OR DELETE ON trusted_timestamps
+          FOR EACH ROW EXECUTE FUNCTION block_log_changes();
+
+      CREATE TABLE IF NOT EXISTS access_audit_log (
+          id           BIGSERIAL PRIMARY KEY,
+          evidence_id  TEXT        REFERENCES evidence(id),
+          user_id      UUID        REFERENCES users(id),
+          user_role    TEXT        NOT NULL,
+          action       TEXT        NOT NULL,
+          ip_address   TEXT,
+          user_agent   TEXT,
+          reason       TEXT,
+          timestamp_ms BIGINT      NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_access_audit_evidence ON access_audit_log (evidence_id, timestamp_ms DESC);
+      CREATE INDEX IF NOT EXISTS idx_access_audit_time     ON access_audit_log (timestamp_ms DESC);
+      DROP TRIGGER IF EXISTS access_audit_log_no_update ON access_audit_log;
+      CREATE TRIGGER access_audit_log_no_update
+          BEFORE UPDATE OR DELETE ON access_audit_log
+          FOR EACH ROW EXECUTE FUNCTION block_log_changes();
+
+      GRANT SELECT, INSERT ON trusted_timestamps, access_audit_log TO custody_app;
+      REVOKE UPDATE, DELETE, TRUNCATE ON trusted_timestamps, access_audit_log FROM custody_app;
+      GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO custody_app;
     `);
   }
 

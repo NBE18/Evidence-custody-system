@@ -1,16 +1,20 @@
+import fs from "fs";
 import path from "path";
 import { verifySealedEvidence } from "./encryptedStorage.js";
 import { verifyChain } from "./hashChain.js";
+import { verifyOfficerSignature } from "./ed25519Service.js";
 
 /**
  * Full multi-layer forensic verification of an evidence item:
  *  - Layer 1 (Disk Vault): checks encrypted file existence, ciphertext SHA-256,
- *    AES-256-GCM authentication tag, and decrypted plaintext SHA-256.
+ *    AES-256-GCM authentication tag, and decrypted plaintext SHA-256
+ *    (or confirms lawful crypto-shredding if DISPOSED under Law No. 2024/017).
  *  - Layer 2 (Custody Hash Chain): walks every custody_log row from GENESIS_HASH,
- *    verifies prev_hash links, recomputes HMAC-SHA256 entry_hash, checks against
- *    the latest chain_anchors record, AND checks that Row #1's sealed intake
- *    SHA-256 still matches the evidence record's sha256 column (defeating an
- *    attacker who edits both the file and evidence.sha256 in PostgreSQL).
+ *    verifies prev_hash links, recomputes HMAC-SHA-256 entry_hash, and checks against
+ *    the latest chain_anchors record.
+ *  - Layer 3 (Genesis Cross-Check): verifies evidence.sha256 still matches Row #1.
+ *  - Layer 4 (Ed25519 Non-Repudiation): verifies every signed custody_log entry
+ *    against the signing officer's stored Ed25519 public key.
  */
 export async function verifyEvidenceIntegrity({
   evidence,
@@ -22,16 +26,38 @@ export async function verifyEvidenceIntegrity({
 }) {
   const fullPath = path.resolve(storageDir, evidence.storagePath);
 
-  const fileCheck = await verifySealedEvidence(
-    fullPath,
-    {
-      expectedSha256: evidence.sha256,
-      expectedEncryptedSha256: evidence.encryptedSha256,
-      encryptionIv: evidence.encryptionIv,
-      encryptionTag: evidence.encryptionTag,
-    },
-    fileEncryptionKey
-  );
+  let fileCheck;
+  if (evidence.status === "DISPOSED" && evidence.disposedAt) {
+    const residualExists = fs.existsSync(fullPath);
+    fileCheck = residualExists
+      ? {
+          intact: false,
+          status: "DISPOSED_RESIDUAL_FILE",
+          reason: "RESIDUAL_FILE_AFTER_DISPOSAL",
+          expectedSha256: evidence.sha256,
+          actualSha256: null,
+        }
+      : {
+          intact: true,
+          status: "LAWFULLY_DISPOSED",
+          reason: null,
+          expectedSha256: evidence.sha256,
+          actualSha256: null,
+          disposedAt: evidence.disposedAt,
+          disposalAuthority: evidence.disposalAuthority ?? null,
+        };
+  } else {
+    fileCheck = await verifySealedEvidence(
+      fullPath,
+      {
+        expectedSha256: evidence.sha256,
+        expectedEncryptedSha256: evidence.encryptedSha256,
+        encryptionIv: evidence.encryptionIv,
+        encryptionTag: evidence.encryptionTag,
+      },
+      fileEncryptionKey
+    );
+  }
 
   const chainCheck =
     logs.length === 0
@@ -43,7 +69,7 @@ export async function verifyEvidenceIntegrity({
         }
       : verifyChain(logs, chainHmacKey, latestAnchor?.entryHash ?? null);
 
-  // Cross-check evidence.sha256 against the genesis COLLECTED log entry
+  // Layer 3: Cross-check evidence.sha256 against the genesis COLLECTED log entry
   let genesisHashMatch = true;
   if (logs.length > 0) {
     try {
@@ -56,7 +82,32 @@ export async function verifyEvidenceIntegrity({
     }
   }
 
-  const overallValid = fileCheck.intact && chainCheck.valid && genesisHashMatch;
+  // Layer 4: Ed25519 digital signature verification for non-repudiation
+  let signedEntries = 0;
+  let unsignedEntries = 0;
+  const invalidSignatureIds = [];
+  for (const row of logs) {
+    if (row.actorSignature) {
+      signedEntries += 1;
+      const ok = verifyOfficerSignature(
+        row.entryHash,
+        row.actorSignature,
+        row.actorPublicKeyPem
+      );
+      if (!ok) invalidSignatureIds.push(row.id);
+    } else {
+      unsignedEntries += 1;
+    }
+  }
+  const signaturesCheck = {
+    valid: invalidSignatureIds.length === 0,
+    signedEntries,
+    unsignedEntries,
+    invalidEntries: invalidSignatureIds,
+  };
+
+  const overallValid =
+    fileCheck.intact && chainCheck.valid && genesisHashMatch && signaturesCheck.valid;
 
   const issues = [];
   const humanIssues = [];
@@ -67,6 +118,10 @@ export async function verifyEvidenceIntegrity({
       issues.push("ERR_FILE_MISSING");
       errorCodes.push("ERR_FILE_MISSING");
       humanIssues.push("Vault file missing");
+    } else if (fileCheck.status === "DISPOSED_RESIDUAL_FILE") {
+      issues.push("ERR_DISPOSED_FILE_RESIDUAL");
+      errorCodes.push("ERR_DISPOSED_FILE_RESIDUAL");
+      humanIssues.push("Residual encrypted file detected after lawful disposal");
     } else if (fileCheck.status === "READ_ERROR") {
       issues.push("ERR_FILE_UNREADABLE");
       errorCodes.push("ERR_FILE_UNREADABLE");
@@ -107,14 +162,29 @@ export async function verifyEvidenceIntegrity({
     humanIssues.push("Stored SHA-256 differs from genesis record");
   }
 
+  if (!signaturesCheck.valid) {
+    const list = invalidSignatureIds.map((id) => `#${id}`).join(", ");
+    issues.push(`ERR_SIGNATURE_INVALID (${list})`);
+    errorCodes.push("ERR_SIGNATURE_INVALID");
+    humanIssues.push(`Ed25519 signature invalid at entry ${list}`);
+  }
+
+  const isDisposedIntact = overallValid && fileCheck.status === "LAWFULLY_DISPOSED";
+
   return {
     evidenceId: evidence.id,
     verifiedAt: Date.now(),
     overallValid,
-    status: overallValid ? "INTACT" : "TAMPERED",
-    summary: overallValid ? "All cryptographic layers verified intact" : issues.join("; "),
+    status: overallValid ? (isDisposedIntact ? "DISPOSED" : "INTACT") : "TAMPERED",
+    summary: overallValid
+      ? isDisposedIntact
+        ? "Lawfully disposed (Law No. 2024/017) — cryptographic audit chain verified intact"
+        : "All cryptographic layers verified intact"
+      : issues.join("; "),
     humanSummary: overallValid
-      ? "All cryptographic layers verified intact"
+      ? isDisposedIntact
+        ? "Lawfully disposed — audit trail intact"
+        : "All cryptographic layers verified intact"
       : humanIssues.join("; "),
     errorCodes,
     layers: {
@@ -125,6 +195,7 @@ export async function verifyEvidenceIntegrity({
         anchorHash: latestAnchor?.entryHash ?? null,
         genesisHashMatch,
       },
+      signatures: signaturesCheck,
     },
   };
 }

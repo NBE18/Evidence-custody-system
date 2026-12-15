@@ -142,6 +142,7 @@ test("quarantined/tampered exhibit is blocked from log analysis (HTTP 409) and r
 
   // Tamper 1 bit on disk -> pre-execution integrity gate blocks analysis with 409
   const encFile = path.join(storageDir, ev.storagePath);
+  fs.chmodSync(encFile, 0o600);
   const bytes = fs.readFileSync(encFile);
   bytes[0] ^= 0x01;
   fs.writeFileSync(encFile, bytes);

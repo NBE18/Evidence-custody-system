@@ -8,9 +8,12 @@ import {
   runErrorLevelAnalysis,
   runExifToolAnalysis,
 } from "../services/imageForensicsService.js";
+import { signAsOfficer } from "../services/ed25519Service.js";
 
 export function forensicsRoutes({
   evidenceRepo,
+  userRepo = null,
+  accessAuditRepo = null,
   storageDir,
   fileEncryptionKey,
   chainHmacKey,
@@ -18,10 +21,32 @@ export function forensicsRoutes({
 }) {
   const router = Router();
   router.use(authenticate);
+  const signFn = (uid, hash) =>
+    signAsOfficer(userRepo, uid, hash, fileEncryptionKey);
+
+  async function logScan(req, evidenceId, tool) {
+    if (!accessAuditRepo) return;
+    try {
+      await accessAuditRepo.logAccess({
+        evidenceId,
+        userId: req.user.id,
+        userRole: req.user.role,
+        action: "IMAGE_FORENSICS_SCAN",
+        ipAddress: req.ip || req.socket?.remoteAddress || null,
+        userAgent: String(req.headers?.["user-agent"] || "").slice(0, 240) || null,
+        reason: `Executed ${tool} image forensics inspection`,
+      });
+    } catch {
+      // ignore
+    }
+  }
 
   async function loadContext(evidenceId) {
     const evidence = await evidenceRepo.findById(evidenceId);
     if (!evidence) throw new HttpError(404, "Exhibit not found");
+    if (evidence.status === "DISPOSED") {
+      throw new HttpError(410, "Cannot inspect a lawfully disposed exhibit");
+    }
     const { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
     return {
       evidence,
@@ -46,6 +71,7 @@ export function forensicsRoutes({
       const evidenceId = requireString(req.body, "evidenceId", { max: 40 });
       const ctx = await loadContext(evidenceId);
       const result = await runExifToolAnalysis(ctx);
+      await logScan(req, evidenceId, "ExifTool");
       res.json(result);
     }
   );
@@ -62,6 +88,7 @@ export function forensicsRoutes({
         scale: req.body?.scale,
         colorMode: req.body?.colorMode,
       });
+      await logScan(req, evidenceId, "ELA");
       res.json(result);
     }
   );
@@ -74,6 +101,7 @@ export function forensicsRoutes({
       const evidenceId = requireString(req.body, "evidenceId", { max: 40 });
       const ctx = await loadContext(evidenceId);
       const result = await runBinaryTrailerInspection(ctx);
+      await logScan(req, evidenceId, "BinaryTrailer");
       res.json(result);
     }
   );
@@ -118,6 +146,7 @@ export function forensicsRoutes({
           summaryNotes,
         },
         hmacKey: chainHmacKey,
+        signFn,
       });
 
       res.json({

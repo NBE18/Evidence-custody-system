@@ -45,6 +45,7 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
               <th>Officer Name</th>
               <th>Email</th>
               <th>Role</th>
+              <th>Ed25519 Key Fingerprint</th>
               <th>Status</th>
               <th>Controls</th>
             </tr>
@@ -60,6 +61,13 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
                   <td className="mono">{u.email}</td>
                   <td>
                     <span className="tag">{u.role}</span>
+                  </td>
+                  <td
+                    className="mono"
+                    style={{ fontSize: 11.5, color: "var(--ink-muted)" }}
+                    title={u.keyFingerprint || "Ed25519 key pair provisioned automatically on first custody action"}
+                  >
+                    {u.keyFingerprint ? `${u.keyFingerprint.slice(0, 16)}…` : "Pending first sign"}
                   </td>
                   <td>
                     <span className={`tag ${u.isActive ? "tag-ok" : "tag-breach"}`}>

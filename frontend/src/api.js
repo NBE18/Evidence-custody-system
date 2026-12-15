@@ -84,8 +84,17 @@ export const api = {
   publicVerifyExhibit: (payload) =>
     request("/api/public/verify", { method: "POST", body: payload, auth: false }),
 
-  // System-wide cryptographic audit
+  // System-wide cryptographic audit & Law No. 2024/017 access logs
   getAuditOverview: () => request("/api/audit/overview"),
+  timestampMerkleRoot: () =>
+    request("/api/audit/timestamp-merkle", { method: "POST" }),
+  listAccessAuditLogs: (evidenceId = null, limit = 100) => {
+    const params = new URLSearchParams();
+    if (evidenceId) params.set("evidenceId", evidenceId);
+    if (limit) params.set("limit", String(limit));
+    const qs = params.toString();
+    return request(`/api/audit/access-logs${qs ? `?${qs}` : ""}`);
+  },
 
   // Cases & Cameroon Law Recognitive Agent
   listCases: (status) =>
@@ -128,6 +137,16 @@ export const api = {
       `/api/evidence/${encodeURIComponent(id)}/report.pdf`,
       `ChainOfCustody_${id}.pdf`
     ),
+  downloadCourtPackage: (id) =>
+    downloadAuthenticatedBlob(
+      `/api/evidence/${encodeURIComponent(id)}/court-package.zip`,
+      `CourtPackage_${id}.zip`
+    ),
+  disposeEvidence: (id, payload) =>
+    request(`/api/evidence/${encodeURIComponent(id)}/dispose`, {
+      method: "POST",
+      body: payload,
+    }),
   downloadProofBundle: (id) =>
     downloadAuthenticatedBlob(
       `/api/evidence/${encodeURIComponent(id)}/proof-bundle.json`,

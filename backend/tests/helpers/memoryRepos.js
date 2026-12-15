@@ -1,13 +1,14 @@
 import crypto from "crypto";
 import { GENESIS_HASH, createEntry } from "../../src/services/hashChain.js";
+import { generateOfficerKeyPair } from "../../src/services/ed25519Service.js";
 
 // In-memory versions of the repositories, used only by tests.
 
-export function memoryUserRepo() {
+export function memoryUserRepo({ masterKey = null } = {}) {
   const users = new Map();
   const strip = (u) => {
     if (!u) return null;
-    const { passwordHash, ...rest } = u;
+    const { passwordHash, privateKeyEnc, ...rest } = u;
     return { ...rest };
   };
   return {
@@ -22,6 +23,7 @@ export function memoryUserRepo() {
       return [...users.values()].map(strip);
     },
     async create({ fullName, email, passwordHash, role }) {
+      const kp = masterKey ? generateOfficerKeyPair(masterKey) : null;
       const u = {
         id: crypto.randomUUID(),
         fullName,
@@ -29,6 +31,9 @@ export function memoryUserRepo() {
         passwordHash,
         role,
         isActive: true,
+        publicKeyPem: kp?.publicKeyPem ?? null,
+        privateKeyEnc: kp?.privateKeyEnc ?? null,
+        keyFingerprint: kp?.keyFingerprint ?? null,
         createdAt: new Date(),
       };
       users.set(u.id, u);
@@ -40,6 +45,24 @@ export function memoryUserRepo() {
       if (role !== undefined) u.role = role;
       if (isActive !== undefined) u.isActive = isActive;
       return strip(u);
+    },
+    async ensureOfficerKeyPair(id, keyOverride = null) {
+      const u = users.get(id);
+      if (!u) return null;
+      if (u.publicKeyPem && u.privateKeyEnc && u.keyFingerprint) {
+        return {
+          publicKeyPem: u.publicKeyPem,
+          privateKeyEnc: u.privateKeyEnc,
+          keyFingerprint: u.keyFingerprint,
+        };
+      }
+      const secret = keyOverride || masterKey;
+      if (!secret) return null;
+      const generated = generateOfficerKeyPair(secret);
+      u.publicKeyPem = generated.publicKeyPem;
+      u.privateKeyEnc = generated.privateKeyEnc;
+      u.keyFingerprint = generated.keyFingerprint;
+      return generated;
     },
   };
 }
@@ -94,6 +117,7 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
     const c = await caseRepo.findById(e.caseId);
     const cb = await userRepo.findById(e.collectedBy);
     const ch = await userRepo.findById(e.currentHolder);
+    const dbu = e.disposedBy ? await userRepo.findById(e.disposedBy) : null;
     return {
       ...e,
       caseNumber: c?.caseNumber,
@@ -102,6 +126,7 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
       collectedByName: cb?.fullName,
       currentHolderName: ch?.fullName,
       currentHolderRole: ch?.role,
+      disposedByName: dbu?.fullName ?? null,
     };
   }
 
@@ -126,11 +151,15 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
       return Promise.all(filtered.map(enrich));
     },
 
-    async createWithInitialLog({ evidence, hmacKey }) {
+    async createWithInitialLog({ evidence, hmacKey, signFn = null }) {
       const stored = {
         ...evidence,
         currentHolder: evidence.collectedBy,
         status: "IN_CUSTODY",
+        retentionUntil: evidence.retentionUntil ?? null,
+        disposedAt: null,
+        disposedBy: null,
+        disposalAuthority: null,
       };
       items.set(stored.id, stored);
 
@@ -154,8 +183,14 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
         },
         hmacKey
       );
+      const signed = signFn ? await signFn(entry.userId, entry.entryHash) : null;
       logSeq += 1;
-      logs.push({ id: logSeq, ...entry });
+      logs.push({
+        id: logSeq,
+        ...entry,
+        actorSignature: signed?.signature ?? null,
+        actorPublicKeyFp: signed?.publicKeyFp ?? null,
+      });
 
       anchorSeq += 1;
       anchors.push({
@@ -178,6 +213,7 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
       newStatus = null,
       timestampMs = Date.now(),
       hmacKey,
+      signFn = null,
     }) {
       const item = items.get(evidenceId);
       if (!item) return null;
@@ -190,12 +226,83 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
         { evidenceId, userId, action, details, timestampMs },
         hmacKey
       );
+      const signed = signFn ? await signFn(entry.userId, entry.entryHash) : null;
       logSeq += 1;
-      const savedLog = { id: logSeq, ...entry };
+      const savedLog = {
+        id: logSeq,
+        ...entry,
+        actorSignature: signed?.signature ?? null,
+        actorPublicKeyFp: signed?.publicKeyFp ?? null,
+      };
       logs.push(savedLog);
 
       if (newHolderId) item.currentHolder = newHolderId;
       if (newStatus) item.status = newStatus;
+
+      anchorSeq += 1;
+      anchors.push({
+        id: anchorSeq,
+        evidenceId,
+        lastLogId: logSeq,
+        entryHash: entry.entryHash,
+        anchoredAt: entry.timestampMs,
+      });
+
+      return { evidence: await enrich(item), logEntry: savedLog };
+    },
+
+    async markDisposed({
+      evidenceId,
+      disposedBy,
+      disposalAuthority,
+      reason,
+      shreddedBytes = 0,
+      hmacKey,
+      signFn = null,
+    }) {
+      const item = items.get(evidenceId);
+      if (!item) return null;
+      const now = Date.now();
+      const evLogs = logs.filter((l) => l.evidenceId === evidenceId);
+      const prevHash = evLogs.length > 0 ? evLogs[evLogs.length - 1].entryHash : GENESIS_HASH;
+
+      const entry = createEntry(
+        prevHash,
+        {
+          evidenceId,
+          userId: disposedBy,
+          action: "DISPOSED",
+          details: {
+            legalBasis: "Law No. 2024/017 (Personal Data Protection — Cameroon)",
+            disposalAuthority,
+            reason,
+            cryptoShredded: true,
+            bytesOverwritten: shreddedBytes,
+            piiAnonymized: true,
+          },
+          timestampMs: now,
+        },
+        hmacKey
+      );
+      const signed = signFn ? await signFn(entry.userId, entry.entryHash) : null;
+      logSeq += 1;
+      const savedLog = {
+        id: logSeq,
+        ...entry,
+        actorSignature: signed?.signature ?? null,
+        actorPublicKeyFp: signed?.publicKeyFp ?? null,
+      };
+      logs.push(savedLog);
+
+      item.status = "DISPOSED";
+      item.disposedAt = now;
+      item.disposedBy = disposedBy;
+      item.disposalAuthority = disposalAuthority;
+      item.encryptionIv = "0".repeat(24);
+      item.encryptionTag = "0".repeat(32);
+      item.originalFilename = `REDACTED_DISPOSED_${evidenceId}`;
+      item.deviceInfo = "[REDACTED — LAW NO. 2024/017]";
+      item.acquisitionNotes = "[REDACTED — LAW NO. 2024/017]";
 
       anchorSeq += 1;
       anchors.push({
@@ -215,7 +322,12 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
           .filter((l) => l.evidenceId === evidenceId)
           .map(async (l) => {
             const u = await userRepo.findById(l.userId);
-            return { ...l, userName: u?.fullName, userRole: u?.role };
+            return {
+              ...l,
+              userName: u?.fullName,
+              userRole: u?.role,
+              actorPublicKeyPem: u?.publicKeyPem ?? null,
+            };
           })
       );
       const evAnchors = anchors.filter((a) => a.evidenceId === evidenceId);
@@ -241,23 +353,38 @@ export function memoryHandoverRepo(userRepo, evidenceRepo) {
       caseNumber: ev?.caseNumber,
       fromUserName: fu?.fullName,
       fromUserRole: fu?.role,
+      fromUserPublicKeyPem: fu?.publicKeyPem ?? null,
+      fromUserKeyFp: fu?.keyFingerprint ?? null,
       toUserName: tu?.fullName,
       toUserRole: tu?.role,
+      toUserPublicKeyPem: tu?.publicKeyPem ?? null,
+      toUserKeyFp: tu?.keyFingerprint ?? null,
     };
   }
 
   return {
-    async create({ evidenceId, fromUserId, toUserId, reason, proposedStatus }) {
+    async create({
+      evidenceId,
+      fromUserId,
+      toUserId,
+      reason,
+      proposedStatus,
+      handoverCode = null,
+      releaserSignature = null,
+    }) {
       const h = {
         id: crypto.randomUUID(),
         evidenceId,
         fromUserId,
         toUserId,
-        handoverCode: `HND-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+        handoverCode:
+          handoverCode || `HND-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
         reason,
         proposedStatus,
         status: "PENDING",
         rejectionReason: null,
+        releaserSignature,
+        recipientSignature: null,
         createdAt: Date.now(),
         resolvedAt: null,
       };
@@ -280,13 +407,103 @@ export function memoryHandoverRepo(userRepo, evidenceRepo) {
         (h) => h.evidenceId === evidenceId && h.status === "PENDING"
       );
     },
-    async resolve(id, status, rejectionReason = null) {
+    async resolve(id, status, rejectionReason = null, recipientSignature = null) {
       const h = handovers.get(id);
       if (!h) return null;
       h.status = status;
       h.rejectionReason = rejectionReason;
+      if (recipientSignature) h.recipientSignature = recipientSignature;
       h.resolvedAt = Date.now();
       return enrich(h);
+    },
+  };
+}
+
+export function memoryTsaRepo() {
+  const rows = [];
+  let seq = 0;
+  return {
+    async record({
+      targetType,
+      targetId,
+      digestSha256,
+      tsaProvider,
+      tsaTokenB64,
+      stampedAtUtc,
+      verified = true,
+    }) {
+      seq += 1;
+      const row = {
+        id: seq,
+        targetType,
+        targetId,
+        digestSha256,
+        tsaProvider,
+        tsaTokenB64,
+        stampedAtUtc,
+        verified,
+        createdAt: Date.now(),
+      };
+      rows.push(row);
+      return { ...row };
+    },
+    async listForTarget(targetType, targetId) {
+      return rows
+        .filter((r) => r.targetType === targetType && r.targetId === targetId)
+        .sort((a, b) => b.id - a.id);
+    },
+    async listForEvidence(evidenceId) {
+      return rows
+        .filter((r) => r.targetId === evidenceId)
+        .sort((a, b) => b.id - a.id);
+    },
+    async latestMerkleTimestamp() {
+      const m = rows.filter((r) => r.targetType === "MERKLE_ROOT");
+      return m.length ? { ...m[m.length - 1] } : null;
+    },
+  };
+}
+
+export function memoryAccessAuditRepo(userRepo = null) {
+  const rows = [];
+  let seq = 0;
+  return {
+    async logAccess({
+      evidenceId = null,
+      userId = null,
+      userRole = "UNKNOWN",
+      action,
+      ipAddress = null,
+      userAgent = null,
+      reason = null,
+      timestampMs = Date.now(),
+    }) {
+      seq += 1;
+      const row = {
+        id: seq,
+        evidenceId,
+        userId,
+        userRole,
+        action,
+        ipAddress,
+        userAgent,
+        reason,
+        timestampMs,
+      };
+      rows.push(row);
+      return { ...row };
+    },
+    async list({ evidenceId = null, limit = 100 } = {}) {
+      const filtered = rows
+        .filter((r) => !evidenceId || r.evidenceId === evidenceId)
+        .sort((a, b) => b.timestampMs - a.timestampMs || b.id - a.id)
+        .slice(0, limit);
+      return Promise.all(
+        filtered.map(async (r) => {
+          const u = r.userId && userRepo ? await userRepo.findById(r.userId) : null;
+          return { ...r, userName: u?.fullName ?? null };
+        })
+      );
     },
   };
 }

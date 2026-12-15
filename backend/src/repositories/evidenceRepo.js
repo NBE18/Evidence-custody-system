@@ -8,7 +8,9 @@ const EVIDENCE_FIELDS = `
   e.collected_by, cb.full_name AS collected_by_name,
   e.collected_at, e.collection_place, e.collection_method,
   e.current_holder, ch.full_name AS current_holder_name, ch.role AS current_holder_role,
-  e.status
+  e.status,
+  e.retention_until, e.disposed_at, e.disposed_by, dbu.full_name AS disposed_by_name,
+  e.disposal_authority
 `;
 
 function toEvidence(row) {
@@ -50,6 +52,11 @@ function toEvidence(row) {
     currentHolderName: row.current_holder_name,
     currentHolderRole: row.current_holder_role,
     status: row.status,
+    retentionUntil: row.retention_until ? Number(row.retention_until) : null,
+    disposedAt: row.disposed_at ? Number(row.disposed_at) : null,
+    disposedBy: row.disposed_by ?? null,
+    disposedByName: row.disposed_by_name ?? null,
+    disposalAuthority: row.disposal_authority ?? null,
   };
 }
 
@@ -65,6 +72,9 @@ function toLogRow(row) {
     timestampMs: Number(row.timestamp_ms),
     prevHash: row.prev_hash,
     entryHash: row.entry_hash,
+    actorSignature: row.actor_signature ?? null,
+    actorPublicKeyFp: row.actor_public_key_fp ?? null,
+    actorPublicKeyPem: row.actor_public_key_pem ?? null,
   };
 }
 
@@ -85,6 +95,7 @@ export function createEvidenceRepo(pool) {
            JOIN cases c ON c.id = e.case_id
            JOIN users cb ON cb.id = e.collected_by
            JOIN users ch ON ch.id = e.current_holder
+           LEFT JOIN users dbu ON dbu.id = e.disposed_by
           WHERE e.id = $1`,
         [id]
       );
@@ -98,6 +109,7 @@ export function createEvidenceRepo(pool) {
            JOIN cases c ON c.id = e.case_id
            JOIN users cb ON cb.id = e.collected_by
            JOIN users ch ON ch.id = e.current_holder
+           LEFT JOIN users dbu ON dbu.id = e.disposed_by
           WHERE ($1::uuid IS NULL OR e.case_id = $1)
             AND ($2::evidence_status IS NULL OR e.status = $2)
           ORDER BY e.collected_at DESC, e.id DESC`,
@@ -106,7 +118,7 @@ export function createEvidenceRepo(pool) {
       return rows.map(toEvidence);
     },
 
-    async createWithInitialLog({ evidence, hmacKey }) {
+    async createWithInitialLog({ evidence, hmacKey, signFn = null }) {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
@@ -117,9 +129,9 @@ export function createEvidenceRepo(pool) {
              sha256, md5, encrypted_sha256, encryption_iv, encryption_tag,
              storage_path, device_info, acquisition_notes,
              collected_by, collected_at, collection_place, collection_method,
-             current_holder, status
+             current_holder, status, retention_until
            ) VALUES (
-             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'IN_CUSTODY'
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'IN_CUSTODY',$20
            )`,
           [
             evidence.id,
@@ -141,6 +153,7 @@ export function createEvidenceRepo(pool) {
             evidence.collectionPlace,
             evidence.collectionMethod,
             evidence.collectedBy,
+            evidence.retentionUntil ?? null,
           ]
         );
 
@@ -166,10 +179,13 @@ export function createEvidenceRepo(pool) {
           hmacKey
         );
 
+        const signed = signFn ? await signFn(entry.userId, entry.entryHash) : null;
+
         const logRes = await client.query(
           `INSERT INTO custody_log (
-             evidence_id, user_id, action, details, timestamp_ms, prev_hash, entry_hash
-           ) VALUES ($1,$2,$3,$4,$5,$6,$7)
+             evidence_id, user_id, action, details, timestamp_ms, prev_hash, entry_hash,
+             actor_signature, actor_public_key_fp
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
            RETURNING id`,
           [
             entry.evidenceId,
@@ -179,6 +195,8 @@ export function createEvidenceRepo(pool) {
             entry.timestampMs,
             entry.prevHash,
             entry.entryHash,
+            signed?.signature ?? null,
+            signed?.publicKeyFp ?? null,
           ]
         );
 
@@ -208,6 +226,7 @@ export function createEvidenceRepo(pool) {
       newStatus = null,
       timestampMs = Date.now(),
       hmacKey,
+      signFn = null,
     }) {
       const client = await pool.connect();
       try {
@@ -237,10 +256,13 @@ export function createEvidenceRepo(pool) {
           hmacKey
         );
 
+        const signed = signFn ? await signFn(entry.userId, entry.entryHash) : null;
+
         const logRes = await client.query(
           `INSERT INTO custody_log (
-             evidence_id, user_id, action, details, timestamp_ms, prev_hash, entry_hash
-           ) VALUES ($1,$2,$3,$4,$5,$6,$7)
+             evidence_id, user_id, action, details, timestamp_ms, prev_hash, entry_hash,
+             actor_signature, actor_public_key_fp
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
            RETURNING id`,
           [
             entry.evidenceId,
@@ -250,6 +272,8 @@ export function createEvidenceRepo(pool) {
             entry.timestampMs,
             entry.prevHash,
             entry.entryHash,
+            signed?.signature ?? null,
+            signed?.publicKeyFp ?? null,
           ]
         );
 
@@ -273,7 +297,130 @@ export function createEvidenceRepo(pool) {
         await client.query("COMMIT");
         return {
           evidence: updatedEvidence,
-          logEntry: { id: Number(logRes.rows[0].id), ...entry },
+          logEntry: {
+            id: Number(logRes.rows[0].id),
+            ...entry,
+            actorSignature: signed?.signature ?? null,
+            actorPublicKeyFp: signed?.publicKeyFp ?? null,
+          },
+        };
+      } catch (err) {
+        await client.query("ROLLBACK");
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+
+    async markDisposed({
+      evidenceId,
+      disposedBy,
+      disposalAuthority,
+      reason,
+      shreddedBytes = 0,
+      hmacKey,
+      signFn = null,
+    }) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const lock = await client.query(
+          `SELECT id, status FROM evidence WHERE id = $1 FOR UPDATE`,
+          [evidenceId]
+        );
+        if (lock.rowCount === 0) {
+          await client.query("ROLLBACK");
+          return null;
+        }
+
+        const now = Date.now();
+        const prevRes = await client.query(
+          `SELECT entry_hash FROM custody_log
+            WHERE evidence_id = $1
+            ORDER BY id DESC LIMIT 1`,
+          [evidenceId]
+        );
+        const prevHash = prevRes.rows[0]?.entry_hash ?? GENESIS_HASH;
+
+        const entry = createEntry(
+          prevHash,
+          {
+            evidenceId,
+            userId: disposedBy,
+            action: "DISPOSED",
+            details: {
+              legalBasis: "Law No. 2024/017 (Personal Data Protection — Cameroon)",
+              disposalAuthority,
+              reason,
+              cryptoShredded: true,
+              bytesOverwritten: shreddedBytes,
+              piiAnonymized: true,
+            },
+            timestampMs: now,
+          },
+          hmacKey
+        );
+
+        const signed = signFn ? await signFn(entry.userId, entry.entryHash) : null;
+
+        const logRes = await client.query(
+          `INSERT INTO custody_log (
+             evidence_id, user_id, action, details, timestamp_ms, prev_hash, entry_hash,
+             actor_signature, actor_public_key_fp
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+           RETURNING id`,
+          [
+            entry.evidenceId,
+            entry.userId,
+            entry.action,
+            entry.details,
+            entry.timestampMs,
+            entry.prevHash,
+            entry.entryHash,
+            signed?.signature ?? null,
+            signed?.publicKeyFp ?? null,
+          ]
+        );
+
+        await client.query(
+          `UPDATE evidence
+              SET status = 'DISPOSED',
+                  disposed_at = $2,
+                  disposed_by = $3,
+                  disposal_authority = $4,
+                  encryption_iv = $5,
+                  encryption_tag = $6,
+                  original_filename = $7,
+                  device_info = '[REDACTED — LAW NO. 2024/017]',
+                  acquisition_notes = '[REDACTED — LAW NO. 2024/017]'
+            WHERE id = $1`,
+          [
+            evidenceId,
+            now,
+            disposedBy,
+            disposalAuthority,
+            "0".repeat(24),
+            "0".repeat(32),
+            `REDACTED_DISPOSED_${evidenceId}`,
+          ]
+        );
+
+        await client.query(
+          `INSERT INTO chain_anchors (evidence_id, last_log_id, entry_hash, anchored_at)
+           VALUES ($1, $2, $3, $4)`,
+          [evidenceId, logRes.rows[0].id, entry.entryHash, entry.timestampMs]
+        );
+
+        const updatedEvidence = await this.findById(evidenceId, client);
+        await client.query("COMMIT");
+        return {
+          evidence: updatedEvidence,
+          logEntry: {
+            id: Number(logRes.rows[0].id),
+            ...entry,
+            actorSignature: signed?.signature ?? null,
+            actorPublicKeyFp: signed?.publicKeyFp ?? null,
+          },
         };
       } catch (err) {
         await client.query("ROLLBACK");
@@ -286,7 +433,8 @@ export function createEvidenceRepo(pool) {
     async getChainAndAnchor(evidenceId) {
       const [logsRes, anchorRes] = await Promise.all([
         pool.query(
-          `SELECT l.*, u.full_name AS user_name, u.role AS user_role
+          `SELECT l.*, u.full_name AS user_name, u.role AS user_role,
+                  u.public_key_pem AS actor_public_key_pem
              FROM custody_log l
              JOIN users u ON u.id = l.user_id
             WHERE l.evidence_id = $1

@@ -3,9 +3,12 @@ import crypto from "crypto";
 const HANDOVER_FIELDS = `
   h.id, h.evidence_id, e.original_filename, e.case_id, c.case_number,
   h.from_user_id, fu.full_name AS from_user_name, fu.role AS from_user_role,
+  fu.public_key_pem AS from_user_public_key_pem, fu.key_fingerprint AS from_user_key_fp,
   h.to_user_id, tu.full_name AS to_user_name, tu.role AS to_user_role,
+  tu.public_key_pem AS to_user_public_key_pem, tu.key_fingerprint AS to_user_key_fp,
   h.handover_code, h.reason, h.proposed_status, h.status,
-  h.rejection_reason, h.created_at, h.resolved_at
+  h.rejection_reason, h.releaser_signature, h.recipient_signature,
+  h.created_at, h.resolved_at
 `;
 
 function toHandover(row) {
@@ -19,14 +22,20 @@ function toHandover(row) {
     fromUserId: row.from_user_id,
     fromUserName: row.from_user_name,
     fromUserRole: row.from_user_role,
+    fromUserPublicKeyPem: row.from_user_public_key_pem ?? null,
+    fromUserKeyFp: row.from_user_key_fp ?? null,
     toUserId: row.to_user_id,
     toUserName: row.to_user_name,
     toUserRole: row.to_user_role,
+    toUserPublicKeyPem: row.to_user_public_key_pem ?? null,
+    toUserKeyFp: row.to_user_key_fp ?? null,
     handoverCode: row.handover_code,
     reason: row.reason,
     proposedStatus: row.proposed_status,
     status: row.status,
     rejectionReason: row.rejection_reason,
+    releaserSignature: row.releaser_signature ?? null,
+    recipientSignature: row.recipient_signature ?? null,
     createdAt: Number(row.created_at),
     resolvedAt: row.resolved_at ? Number(row.resolved_at) : null,
   };
@@ -34,15 +43,33 @@ function toHandover(row) {
 
 export function createHandoverRepo(pool) {
   return {
-    async create({ evidenceId, fromUserId, toUserId, reason, proposedStatus }) {
-      const code = `HND-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    async create({
+      evidenceId,
+      fromUserId,
+      toUserId,
+      reason,
+      proposedStatus,
+      handoverCode = null,
+      releaserSignature = null,
+    }) {
+      const code =
+        handoverCode || `HND-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
       const { rows } = await pool.query(
         `INSERT INTO custody_handovers (
            evidence_id, from_user_id, to_user_id, handover_code,
-           reason, proposed_status, status, created_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,'PENDING',$7)
+           reason, proposed_status, status, releaser_signature, created_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,'PENDING',$7,$8)
          RETURNING id`,
-        [evidenceId, fromUserId, toUserId, code, reason, proposedStatus, Date.now()]
+        [
+          evidenceId,
+          fromUserId,
+          toUserId,
+          code,
+          reason,
+          proposedStatus,
+          releaserSignature,
+          Date.now(),
+        ]
       );
       return this.findById(rows[0].id);
     },
@@ -86,14 +113,15 @@ export function createHandoverRepo(pool) {
       return rows.length > 0;
     },
 
-    async resolve(id, status, rejectionReason = null) {
+    async resolve(id, status, rejectionReason = null, recipientSignature = null) {
       await pool.query(
         `UPDATE custody_handovers
             SET status = $2,
                 rejection_reason = $3,
-                resolved_at = $4
+                recipient_signature = COALESCE($4, recipient_signature),
+                resolved_at = $5
           WHERE id = $1`,
-        [id, status, rejectionReason, Date.now()]
+        [id, status, rejectionReason, recipientSignature, Date.now()]
       );
       return this.findById(id);
     },

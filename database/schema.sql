@@ -8,13 +8,16 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE TYPE user_role AS ENUM ('ADMIN', 'INVESTIGATOR', 'ANALYST', 'AUDITOR');
 
 CREATE TABLE users (
-    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    full_name     TEXT        NOT NULL,
-    email         TEXT        NOT NULL UNIQUE,
-    password_hash TEXT        NOT NULL,
-    role          user_role   NOT NULL,
-    is_active     BOOLEAN     NOT NULL DEFAULT TRUE,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    full_name       TEXT        NOT NULL,
+    email           TEXT        NOT NULL UNIQUE,
+    password_hash   TEXT        NOT NULL,
+    role            user_role   NOT NULL,
+    is_active       BOOLEAN     NOT NULL DEFAULT TRUE,
+    public_key_pem  TEXT,
+    private_key_enc TEXT,
+    key_fingerprint CHAR(64),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- ---------------------------------------------------------------
@@ -62,7 +65,11 @@ CREATE TABLE evidence (
     collection_place   TEXT        NOT NULL,
     collection_method  TEXT        NOT NULL,
     current_holder     UUID        NOT NULL REFERENCES users(id),
-    status             evidence_status NOT NULL DEFAULT 'IN_CUSTODY'
+    status             evidence_status NOT NULL DEFAULT 'IN_CUSTODY',
+    retention_until    BIGINT,                         -- Law No. 2024/017 scheduled retention deadline (Unix ms)
+    disposed_at        BIGINT,                         -- Unix ms when securely crypto-shredded & disposed
+    disposed_by        UUID        REFERENCES users(id),
+    disposal_authority TEXT                            -- Judicial order / legal reference authorizing disposal
 );
 
 -- ---------------------------------------------------------------
@@ -78,26 +85,28 @@ CREATE TABLE evidence (
 CREATE TYPE custody_action AS ENUM (
     'COLLECTED', 'TRANSFERRED', 'ACCESSED', 'ANALYZED',
     'EXPORTED', 'VERIFIED', 'STATUS_CHANGED', 'ANALYSIS_EXECUTED',
-    'IMAGE_FORENSICS_EXECUTED'
+    'IMAGE_FORENSICS_EXECUTED', 'DISPOSED'
 );
 
 CREATE TABLE custody_log (
-    id            BIGSERIAL PRIMARY KEY,
-    evidence_id   TEXT           NOT NULL REFERENCES evidence(id),
-    user_id       UUID           NOT NULL REFERENCES users(id),
-    action        custody_action NOT NULL,
-    details       TEXT           NOT NULL,
-    timestamp_ms  BIGINT         NOT NULL,
-    prev_hash     CHAR(64)       NOT NULL,
-    entry_hash    CHAR(64)       NOT NULL UNIQUE
+    id                  BIGSERIAL PRIMARY KEY,
+    evidence_id         TEXT           NOT NULL REFERENCES evidence(id),
+    user_id             UUID           NOT NULL REFERENCES users(id),
+    action              custody_action NOT NULL,
+    details             TEXT           NOT NULL,
+    timestamp_ms        BIGINT         NOT NULL,
+    prev_hash           CHAR(64)       NOT NULL,
+    entry_hash          CHAR(64)       NOT NULL UNIQUE,
+    actor_signature     TEXT,                          -- Ed25519 signature (base64) over entry_hash
+    actor_public_key_fp CHAR(64)                       -- SHA-256 fingerprint of signing officer's public key
 );
 
 CREATE INDEX idx_custody_log_evidence ON custody_log (evidence_id, id);
 
--- Block edits and deletes on the log, even for the table owner.
+-- Block edits and deletes on append-only audit tables, even for the table owner.
 CREATE OR REPLACE FUNCTION block_log_changes() RETURNS trigger AS $$
 BEGIN
-    RAISE EXCEPTION 'custody_log is append-only: % is not allowed', TG_OP;
+    RAISE EXCEPTION '% is append-only: % is not allowed', TG_TABLE_NAME, TG_OP;
 END;
 $$ LANGUAGE plpgsql;
 
@@ -123,24 +132,70 @@ CREATE TABLE chain_anchors (
 CREATE TYPE handover_status AS ENUM ('PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED');
 
 CREATE TABLE custody_handovers (
-    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    evidence_id       TEXT            NOT NULL REFERENCES evidence(id),
-    from_user_id      UUID            NOT NULL REFERENCES users(id),
-    to_user_id        UUID            NOT NULL REFERENCES users(id),
-    handover_code     TEXT            NOT NULL,
-    reason            TEXT            NOT NULL,
-    proposed_status   evidence_status NOT NULL,
-    status            handover_status NOT NULL DEFAULT 'PENDING',
-    rejection_reason  TEXT,
-    created_at        BIGINT          NOT NULL,
-    resolved_at       BIGINT
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    evidence_id         TEXT            NOT NULL REFERENCES evidence(id),
+    from_user_id        UUID            NOT NULL REFERENCES users(id),
+    to_user_id          UUID            NOT NULL REFERENCES users(id),
+    handover_code       TEXT            NOT NULL,
+    reason              TEXT            NOT NULL,
+    proposed_status     evidence_status NOT NULL,
+    status              handover_status NOT NULL DEFAULT 'PENDING',
+    rejection_reason    TEXT,
+    releaser_signature  TEXT,
+    recipient_signature TEXT,
+    created_at          BIGINT          NOT NULL,
+    resolved_at         BIGINT
 );
 
 CREATE INDEX idx_handovers_recipient ON custody_handovers (to_user_id, status);
 
 -- ---------------------------------------------------------------
+-- RFC 3161 Trusted Timestamping tokens (append-only)
+-- ---------------------------------------------------------------
+CREATE TABLE trusted_timestamps (
+    id             BIGSERIAL PRIMARY KEY,
+    target_type    TEXT        NOT NULL,               -- 'EVIDENCE_INGESTION' | 'MERKLE_ROOT' | 'DISPOSAL'
+    target_id      TEXT        NOT NULL,
+    digest_sha256  CHAR(64)    NOT NULL,
+    tsa_provider   TEXT        NOT NULL,
+    tsa_token_b64  TEXT        NOT NULL,
+    stamped_at_utc TEXT        NOT NULL,
+    verified       BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_at     BIGINT      NOT NULL
+);
+
+CREATE INDEX idx_trusted_timestamps_target ON trusted_timestamps (target_type, target_id, id DESC);
+
+CREATE TRIGGER trusted_timestamps_no_update
+    BEFORE UPDATE OR DELETE ON trusted_timestamps
+    FOR EACH ROW EXECUTE FUNCTION block_log_changes();
+
+-- ---------------------------------------------------------------
+-- Law No. 2024/017 Personal Data Protection access audit log
+-- Records every read, inspect, verify, download, export, and scan.
+-- ---------------------------------------------------------------
+CREATE TABLE access_audit_log (
+    id           BIGSERIAL PRIMARY KEY,
+    evidence_id  TEXT        REFERENCES evidence(id),
+    user_id      UUID        REFERENCES users(id),
+    user_role    TEXT        NOT NULL,
+    action       TEXT        NOT NULL,
+    ip_address   TEXT,
+    user_agent   TEXT,
+    reason       TEXT,
+    timestamp_ms BIGINT      NOT NULL
+);
+
+CREATE INDEX idx_access_audit_evidence ON access_audit_log (evidence_id, timestamp_ms DESC);
+CREATE INDEX idx_access_audit_time     ON access_audit_log (timestamp_ms DESC);
+
+CREATE TRIGGER access_audit_log_no_update
+    BEFORE UPDATE OR DELETE ON access_audit_log
+    FOR EACH ROW EXECUTE FUNCTION block_log_changes();
+
+-- ---------------------------------------------------------------
 -- Application database user: may read and insert, never edit/delete
--- the log.
+-- append-only audit tables.
 -- ---------------------------------------------------------------
 DO $$
 BEGIN
@@ -151,6 +206,6 @@ END
 $$;
 
 GRANT SELECT, INSERT, UPDATE ON users, cases, evidence, custody_handovers TO custody_app;
-GRANT SELECT, INSERT ON custody_log, chain_anchors TO custody_app;
-REVOKE UPDATE, DELETE, TRUNCATE ON custody_log, chain_anchors FROM custody_app;
+GRANT SELECT, INSERT ON custody_log, chain_anchors, trusted_timestamps, access_audit_log TO custody_app;
+REVOKE UPDATE, DELETE, TRUNCATE ON custody_log, chain_anchors, trusted_timestamps, access_audit_log FROM custody_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO custody_app;

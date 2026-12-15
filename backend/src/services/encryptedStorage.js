@@ -58,6 +58,12 @@ export function sealEvidenceStream(inputStream, destFilePath, encryptionKey) {
         }
         const tag = cipher.getAuthTag();
         out.end(() => {
+          // Enforce OS-level read-only permissions (0444) on sealed immutable vault files
+          try {
+            fs.chmodSync(destFilePath, 0o444);
+          } catch {
+            // Best-effort on filesystems without POSIX mode bits
+          }
           resolve({
             sizeBytes,
             sha256: plainSha256.digest("hex"),
@@ -198,4 +204,71 @@ export function openDecryptedStream(
   const source = fs.createReadStream(filePath);
   source.on("error", (err) => decipher.destroy(err));
   return source.pipe(decipher);
+}
+
+/**
+ * Temporarily unlocks a read-only vault file for controlled maintenance or red-team lab ops.
+ */
+export function unlockVaultFileWritable(filePath) {
+  if (fs.existsSync(filePath)) {
+    try {
+      fs.chmodSync(filePath, 0o600);
+    } catch {
+      // ignore on unsupported filesystems
+    }
+  }
+}
+
+/**
+ * Re-applies read-only immutability (0444) to a sealed vault file.
+ */
+export function lockVaultFileReadOnly(filePath) {
+  if (fs.existsSync(filePath)) {
+    try {
+      fs.chmodSync(filePath, 0o444);
+    } catch {
+      // ignore on unsupported filesystems
+    }
+  }
+}
+
+/**
+ * Law No. 2024/017 Secure Disposal (Crypto-Shredding):
+ * Unlocks the read-only encrypted vault file, overwrites all bytes with zeros
+ * followed by cryptographically random bytes (flushed via fsync), then unlinks it.
+ */
+export function securelyDisposeVaultFile(filePath) {
+  if (!fs.existsSync(filePath)) {
+    return { shredded: false, bytesOverwritten: 0 };
+  }
+  unlockVaultFileWritable(filePath);
+  const stat = fs.statSync(filePath);
+  const size = stat.size;
+  if (size > 0) {
+    const fd = fs.openSync(filePath, "r+");
+    try {
+      const chunkSize = Math.min(size, 64 * 1024);
+      const zeros = Buffer.alloc(chunkSize, 0);
+      let pos = 0;
+      while (pos < size) {
+        const len = Math.min(chunkSize, size - pos);
+        fs.writeSync(fd, zeros, 0, len, pos);
+        pos += len;
+      }
+      fs.fsyncSync(fd);
+
+      pos = 0;
+      while (pos < size) {
+        const len = Math.min(chunkSize, size - pos);
+        const noise = crypto.randomBytes(len);
+        fs.writeSync(fd, noise, 0, len, pos);
+        pos += len;
+      }
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+  fs.unlinkSync(filePath);
+  return { shredded: true, bytesOverwritten: size };
 }

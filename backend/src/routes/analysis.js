@@ -5,9 +5,12 @@ import {
   listToolsWithAvailability,
   runForensicAnalysis,
 } from "../services/logAnalysisRunner.js";
+import { signAsOfficer } from "../services/ed25519Service.js";
 
 export function analysisRoutes({
   evidenceRepo,
+  userRepo = null,
+  accessAuditRepo = null,
   storageDir,
   fileEncryptionKey,
   chainHmacKey,
@@ -15,6 +18,8 @@ export function analysisRoutes({
 }) {
   const router = Router();
   router.use(authenticate);
+  const signFn = (uid, hash) =>
+    signAsOfficer(userRepo, uid, hash, fileEncryptionKey);
 
   // GET /api/analysis/tools -> catalog of supported open-source forensic log tools
   router.get("/tools", async (req, res) => {
@@ -32,6 +37,9 @@ export function analysisRoutes({
 
       const evidence = await evidenceRepo.findById(evidenceId);
       if (!evidence) throw new HttpError(404, "Exhibit not found");
+      if (evidence.status === "DISPOSED") {
+        throw new HttpError(410, "Cannot analyze a lawfully disposed exhibit");
+      }
 
       const { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
       const outcome = await runForensicAnalysis({
@@ -45,6 +53,18 @@ export function analysisRoutes({
         chainHmacKey,
         evidenceRepo,
       });
+
+      if (accessAuditRepo) {
+        await accessAuditRepo.logAccess({
+          evidenceId: evidence.id,
+          userId: req.user.id,
+          userRole: req.user.role,
+          action: "FORENSIC_LOG_SCAN",
+          ipAddress: req.ip || req.socket?.remoteAddress || null,
+          userAgent: String(req.headers?.["user-agent"] || "").slice(0, 240) || null,
+          reason: `Executed ${toolId} log analysis in isolated sandbox`,
+        });
+      }
 
       res.json(outcome);
     }
@@ -77,6 +97,7 @@ export function analysisRoutes({
           findings: notes || `Sealed ${toolName} forensic report (${findingsCount} findings)`,
         },
         hmacKey: chainHmacKey,
+        signFn,
       });
 
       res.json({

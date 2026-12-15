@@ -12,6 +12,7 @@ import {
 import {
   openDecryptedStream,
   sealEvidenceStream,
+  securelyDisposeVaultFile,
 } from "../services/encryptedStorage.js";
 import { verifyEvidenceIntegrity } from "../services/integrityService.js";
 import { buildMerkleTree } from "../services/merkleTree.js";
@@ -19,6 +20,13 @@ import {
   buildCustodyReportPdf,
   generateEvidenceQr,
 } from "../services/reportService.js";
+import { signAsOfficer } from "../services/ed25519Service.js";
+import { requestTrustedTimestamp } from "../services/tsaService.js";
+import {
+  buildBilingualCourtReportPdf,
+  buildCourtPackageManifest,
+  streamCourtPackageZip,
+} from "../services/courtPackageService.js";
 
 const EVIDENCE_STATUSES = ["IN_CUSTODY", "IN_ANALYSIS", "RELEASED", "DISPOSED"];
 
@@ -26,6 +34,9 @@ export function evidenceRoutes({
   evidenceRepo,
   caseRepo,
   userRepo,
+  handoverRepo = null,
+  tsaRepo = null,
+  accessAuditRepo = null,
   storageDir,
   fileEncryptionKey,
   chainHmacKey,
@@ -41,6 +52,45 @@ export function evidenceRoutes({
     dest: incomingDir,
     limits: { fileSize: 5 * 1024 * 1024 * 1024 }, // up to 5 GB disk images via disk streaming
   });
+
+  const signFn = (uid, hash) =>
+    signAsOfficer(userRepo, uid, hash, fileEncryptionKey);
+
+  async function recordAccess(req, evidenceId, action, reason = null) {
+    if (!accessAuditRepo) return;
+    try {
+      await accessAuditRepo.logAccess({
+        evidenceId,
+        userId: req.user?.id ?? null,
+        userRole: req.user?.role ?? "UNKNOWN",
+        action,
+        ipAddress: req.ip || req.socket?.remoteAddress || null,
+        userAgent: String(req.headers?.["user-agent"] || "").slice(0, 240) || null,
+        reason,
+      });
+    } catch {
+      // Never break core forensic flow if non-critical metadata logging fails
+    }
+  }
+
+  async function computeMerkleProofFor(evidenceId) {
+    const all = await evidenceRepo.list();
+    const sorted = [...all].sort((a, b) => a.id.localeCompare(b.id));
+    const leaves = [];
+    for (const ev of sorted) {
+      const { latestAnchor: anch } = await evidenceRepo.getChainAndAnchor(ev.id);
+      leaves.push(`${ev.id}:${ev.sha256}:${anch?.entryHash || "0".repeat(64)}`);
+    }
+    const tree = buildMerkleTree(leaves);
+    const leafIndex = sorted.findIndex((e) => e.id === evidenceId);
+    return {
+      globalMerkleRoot: tree.root,
+      exhibitCount: sorted.length,
+      leafIndex,
+      leafPreimage: leaves[leafIndex],
+      proofPath: leafIndex >= 0 ? tree.getProof(leafIndex) : [],
+    };
+  }
 
   // GET /api/evidence?caseId=...&status=...
   router.get("/", async (req, res) => {
@@ -85,6 +135,12 @@ export function evidenceRoutes({
         const deviceInfo = optionalString(req.body, "deviceInfo", { max: 500 });
         const acquisitionNotes = optionalString(req.body, "acquisitionNotes", { max: 1000 });
 
+        let retentionUntil = null;
+        if (req.body?.retentionUntil) {
+          const parsed = Number(req.body.retentionUntil) || Date.parse(req.body.retentionUntil);
+          if (!Number.isNaN(parsed) && parsed > 0) retentionUntil = parsed;
+        }
+
         const evidenceId = await evidenceRepo.nextId();
         const relativePath = `${evidenceId}.enc`;
         const encryptedDest = path.resolve(storageDir, relativePath);
@@ -117,10 +173,17 @@ export function evidenceRoutes({
               collectedAt: Date.now(),
               collectionPlace,
               collectionMethod,
+              retentionUntil,
             },
             hmacKey: chainHmacKey,
+            signFn,
           });
         } catch (dbErr) {
+          try {
+            fs.chmodSync(encryptedDest, 0o600);
+          } catch {
+            // ignore
+          }
           fs.rmSync(encryptedDest, { force: true });
           throw dbErr;
         }
@@ -128,10 +191,30 @@ export function evidenceRoutes({
         const { latestAnchor } = await evidenceRepo.getChainAndAnchor(evidenceId);
         const qr = await generateEvidenceQr(created, latestAnchor?.entryHash ?? null);
 
+        let trustedTimestamp = null;
+        if (tsaRepo) {
+          const stamped = await requestTrustedTimestamp({
+            digestSha256: created.sha256,
+            hmacKey: chainHmacKey,
+          });
+          trustedTimestamp = await tsaRepo.record({
+            targetType: "EVIDENCE_INGESTION",
+            targetId: created.id,
+            digestSha256: stamped.digestSha256,
+            tsaProvider: stamped.tsaProvider,
+            tsaTokenB64: stamped.tsaTokenB64,
+            stampedAtUtc: stamped.stampedAtUtc,
+            verified: stamped.verified,
+          });
+        }
+
+        await recordAccess(req, created.id, "INGEST", "Initial vault ingestion and SHA-256 sealing");
+
         res.status(201).json({
           evidence: created,
           qrDataUrl: qr.dataUrl,
           anchorHash: latestAnchor?.entryHash ?? null,
+          trustedTimestamp,
         });
       } finally {
         if (tempPath) fs.rmSync(tempPath, { force: true });
@@ -139,18 +222,22 @@ export function evidenceRoutes({
     }
   );
 
-  // GET /api/evidence/:id  -> full details + custody chain + QR code
+  // GET /api/evidence/:id  -> full details + custody chain + QR code + RFC 3161 timestamps
   router.get("/:id", async (req, res) => {
     const evidence = await evidenceRepo.findById(req.params.id);
     if (!evidence) throw new HttpError(404, "Evidence not found");
 
     const { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
     const qr = await generateEvidenceQr(evidence, latestAnchor?.entryHash ?? null);
+    const trustedTimestamps = tsaRepo ? await tsaRepo.listForEvidence(evidence.id) : [];
+
+    await recordAccess(req, evidence.id, "INSPECT", "Viewed exhibit dossier and custody ledger");
 
     res.json({
       evidence,
       custodyLog: logs,
       latestAnchor,
+      trustedTimestamps,
       qrDataUrl: qr.dataUrl,
     });
   });
@@ -162,6 +249,9 @@ export function evidenceRoutes({
     async (req, res) => {
       const evidence = await evidenceRepo.findById(req.params.id);
       if (!evidence) throw new HttpError(404, "Evidence not found");
+      if (evidence.status === "DISPOSED") {
+        throw new HttpError(410, "Cannot transfer a lawfully disposed exhibit");
+      }
 
       if (req.user.role !== "ADMIN" && evidence.currentHolder !== req.user.id) {
         throw new HttpError(
@@ -208,6 +298,7 @@ export function evidenceRoutes({
         newHolderId: recipient.id,
         newStatus,
         hmacKey: chainHmacKey,
+        signFn,
       });
 
       res.json(updated);
@@ -221,6 +312,9 @@ export function evidenceRoutes({
     async (req, res) => {
       const evidence = await evidenceRepo.findById(req.params.id);
       if (!evidence) throw new HttpError(404, "Evidence not found");
+      if (evidence.status === "DISPOSED") {
+        throw new HttpError(410, "Cannot log analysis on a lawfully disposed exhibit");
+      }
 
       if (req.user.role !== "ADMIN" && evidence.currentHolder !== req.user.id) {
         throw new HttpError(403, "Only the current custodian can log forensic analysis");
@@ -240,14 +334,14 @@ export function evidenceRoutes({
         details: { tool, findings, status: newStatus },
         newStatus,
         hmacKey: chainHmacKey,
+        signFn,
       });
 
       res.json(updated);
     }
   );
 
-  // POST /api/evidence/:id/verify  -> checks both encrypted disk file AND hash chain
-  // Optional { recordInLog: true } records a VERIFIED audit entry if chain is currently valid.
+  // POST /api/evidence/:id/verify  -> checks disk vault, hash chain, genesis, and Ed25519 signatures
   router.post("/:id/verify", async (req, res) => {
     const evidence = await evidenceRepo.findById(req.params.id);
     if (!evidence) throw new HttpError(404, "Evidence not found");
@@ -262,8 +356,13 @@ export function evidenceRoutes({
       chainHmacKey,
     });
 
-    // Only append a VERIFIED entry if requested AND the chain itself isn't broken
-    // (never append onto a broken chain, so forensic evidence of the break stays untouched).
+    await recordAccess(
+      req,
+      evidence.id,
+      "VERIFY",
+      `Integrity verification result: ${verification.status}`
+    );
+
     if (req.body?.recordInLog === true && verification.layers.chain.valid) {
       await evidenceRepo.appendLog({
         evidenceId: evidence.id,
@@ -273,21 +372,30 @@ export function evidenceRoutes({
           result: verification.status,
           summary: verification.summary,
           fileStatus: verification.layers.file.status,
+          signaturesValid: verification.layers.signatures.valid,
         },
         hmacKey: chainHmacKey,
+        signFn,
       });
     }
 
     res.json({ verification });
   });
 
-  // GET /api/evidence/:id/download  -> verifies integrity first, logs EXPORTED, streams decrypted original file
+  // GET /api/evidence/:id/download  -> verifies integrity first, logs EXPORTED + access audit, streams decrypted file
   router.get(
     "/:id/download",
     requireRole("ADMIN", "INVESTIGATOR", "ANALYST"),
     async (req, res) => {
       const evidence = await evidenceRepo.findById(req.params.id);
       if (!evidence) throw new HttpError(404, "Evidence not found");
+
+      if (evidence.status === "DISPOSED") {
+        throw new HttpError(
+          410,
+          "Exhibit was lawfully disposed under Law No. 2024/017; encrypted file has been crypto-shredded."
+        );
+      }
 
       const { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
       const verification = await verifyEvidenceIntegrity({
@@ -312,7 +420,10 @@ export function evidenceRoutes({
         action: "EXPORTED",
         details: { format: "ORIGINAL_FILE", filename: evidence.originalFilename },
         hmacKey: chainHmacKey,
+        signFn,
       });
+
+      await recordAccess(req, evidence.id, "DOWNLOAD", `Decrypted raw exhibit downloaded (${evidence.originalFilename})`);
 
       const fullPath = path.resolve(storageDir, evidence.storagePath);
       const safeName = evidence.originalFilename.replace(/[^a-zA-Z0-9._-]/g, "_");
@@ -351,7 +462,6 @@ export function evidenceRoutes({
       chainHmacKey,
     });
 
-    // Log PDF report export when chain is healthy and user is not a read-only Auditor
     if (req.user.role !== "AUDITOR" && verification.layers.chain.valid) {
       await evidenceRepo.appendLog({
         evidenceId: evidence.id,
@@ -359,9 +469,12 @@ export function evidenceRoutes({
         action: "EXPORTED",
         details: { format: "CHAIN_OF_CUSTODY_PDF", integrityStatus: verification.status },
         hmacKey: chainHmacKey,
+        signFn,
       });
       ({ logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id));
     }
+
+    await recordAccess(req, evidence.id, "EXPORT_PDF", "Generated official Chain-of-Custody PDF certificate");
 
     const pdfBuffer = await buildCustodyReportPdf({
       evidence,
@@ -379,6 +492,186 @@ export function evidenceRoutes({
     res.send(pdfBuffer);
   });
 
+  // GET /api/evidence/:id/court-package.zip -> Standardized Bilingual Court Export Package (.zip)
+  // Contains: raw decrypted exhibit + manifest.json (hashes, chain, Ed25519 keys/sigs, RFC 3161 TSA)
+  //           + Bilingual Court Report PDF (EN Common Law Affidavit + FR Civil Law Procès-Verbal)
+  router.get("/:id/court-package.zip", async (req, res) => {
+    const evidence = await evidenceRepo.findById(req.params.id);
+    if (!evidence) throw new HttpError(404, "Evidence not found");
+
+    if (evidence.status === "DISPOSED") {
+      throw new HttpError(
+        410,
+        "Exhibit was lawfully disposed under Law No. 2024/017; raw file is no longer available for packaging."
+      );
+    }
+
+    let { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
+    const verification = await verifyEvidenceIntegrity({
+      evidence,
+      logs,
+      latestAnchor,
+      storageDir,
+      fileEncryptionKey,
+      chainHmacKey,
+    });
+
+    if (!verification.overallValid) {
+      throw new HttpError(
+        409,
+        `Integrity check failed (${verification.summary}). Court package export blocked to preserve quarantine.`
+      );
+    }
+
+    if (req.user.role !== "AUDITOR" && verification.layers.chain.valid) {
+      await evidenceRepo.appendLog({
+        evidenceId: evidence.id,
+        userId: req.user.id,
+        action: "EXPORTED",
+        details: {
+          format: "BILINGUAL_COURT_PACKAGE_ZIP",
+          standards: ["CPC-2005", "LAW-2010/012", "LAW-2024/017", "ISO/IEC-27037"],
+        },
+        hmacKey: chainHmacKey,
+        signFn,
+      });
+      ({ logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id));
+    }
+
+    await recordAccess(
+      req,
+      evidence.id,
+      "EXPORT_COURT_PACKAGE",
+      "Exported Bilingual Court Package (.zip: Exhibit + manifest.json + EN/FR Report PDF)"
+    );
+
+    const [merkleProof, tsaRecords, allHandovers] = await Promise.all([
+      computeMerkleProofFor(evidence.id),
+      tsaRepo ? tsaRepo.listForEvidence(evidence.id) : Promise.resolve([]),
+      handoverRepo ? handoverRepo.list({}) : Promise.resolve([]),
+    ]);
+    const exhibitHandovers = allHandovers.filter((h) => h.evidenceId === evidence.id);
+
+    const officerPublicKeys = {};
+    const actorIds = new Set(logs.map((l) => l.userId));
+    for (const h of exhibitHandovers) {
+      actorIds.add(h.fromUserId);
+      actorIds.add(h.toUserId);
+    }
+    for (const uid of actorIds) {
+      const u = await userRepo.findById(uid);
+      if (u) {
+        officerPublicKeys[u.id] = {
+          fullName: u.fullName,
+          role: u.role,
+          keyFingerprint: u.keyFingerprint ?? null,
+          publicKeyPem: u.publicKeyPem ?? null,
+        };
+      }
+    }
+
+    const manifest = buildCourtPackageManifest({
+      evidence,
+      logs,
+      latestAnchor,
+      verification,
+      tsaRecords,
+      merkleProof,
+      handovers: exhibitHandovers,
+      officerPublicKeys,
+      generatedBy: req.user,
+    });
+
+    const bilingualPdfBuffer = await buildBilingualCourtReportPdf({
+      evidence,
+      logs,
+      latestAnchor,
+      verification,
+      tsaRecords,
+      merkleProof,
+      handovers: exhibitHandovers,
+      generatedBy: req.user,
+    });
+
+    const fullPath = path.resolve(storageDir, evidence.storagePath);
+    const decryptedStream = openDecryptedStream(
+      fullPath,
+      {
+        encryptionIv: evidence.encryptionIv,
+        encryptionTag: evidence.encryptionTag,
+      },
+      fileEncryptionKey
+    );
+
+    await streamCourtPackageZip({
+      res,
+      evidence,
+      decryptedStream,
+      manifest,
+      bilingualPdfBuffer,
+    });
+  });
+
+  // POST /api/evidence/:id/dispose  (ADMIN ONLY — Law No. 2024/017 Retention & Secure Disposal)
+  router.post(
+    "/:id/dispose",
+    requireRole("ADMIN"),
+    async (req, res) => {
+      const evidence = await evidenceRepo.findById(req.params.id);
+      if (!evidence) throw new HttpError(404, "Evidence not found");
+      if (evidence.status === "DISPOSED") {
+        throw new HttpError(409, "Exhibit has already been securely disposed");
+      }
+
+      const authority = requireString(req.body, "authority", { min: 3, max: 300 });
+      const reason = requireString(req.body, "reason", { min: 5, max: 1000 });
+
+      const fullPath = path.resolve(storageDir, evidence.storagePath);
+      const shredded = securelyDisposeVaultFile(fullPath);
+
+      const disposed = await evidenceRepo.markDisposed({
+        evidenceId: evidence.id,
+        disposedBy: req.user.id,
+        disposalAuthority: authority,
+        reason,
+        shreddedBytes: shredded.bytesOverwritten,
+        hmacKey: chainHmacKey,
+        signFn,
+      });
+
+      let trustedTimestamp = null;
+      if (tsaRepo && disposed?.logEntry?.entryHash) {
+        const stamped = await requestTrustedTimestamp({
+          digestSha256: disposed.logEntry.entryHash,
+          hmacKey: chainHmacKey,
+        });
+        trustedTimestamp = await tsaRepo.record({
+          targetType: "DISPOSAL",
+          targetId: evidence.id,
+          digestSha256: stamped.digestSha256,
+          tsaProvider: stamped.tsaProvider,
+          tsaTokenB64: stamped.tsaTokenB64,
+          stampedAtUtc: stamped.stampedAtUtc,
+          verified: stamped.verified,
+        });
+      }
+
+      await recordAccess(
+        req,
+        evidence.id,
+        "DISPOSE",
+        `Law No. 2024/017 Secure Disposal (${authority}): ${reason}`
+      );
+
+      res.json({
+        disposed: true,
+        shredded,
+        trustedTimestamp,
+        ...disposed,
+      });
+    }
+  );
+
   // GET /api/evidence/:id/proof-bundle.json -> portable cryptographic court proof + Merkle inclusion proof
   router.get("/:id/proof-bundle.json", async (req, res) => {
     const evidence = await evidenceRepo.findById(req.params.id);
@@ -394,19 +687,16 @@ export function evidenceRoutes({
       chainHmacKey,
     });
 
-    const all = await evidenceRepo.list();
-    const sorted = [...all].sort((a, b) => a.id.localeCompare(b.id));
-    const leaves = [];
-    for (const ev of sorted) {
-      const { latestAnchor: anch } = await evidenceRepo.getChainAndAnchor(ev.id);
-      leaves.push(`${ev.id}:${ev.sha256}:${anch?.entryHash || "0".repeat(64)}`);
-    }
-    const tree = buildMerkleTree(leaves);
-    const leafIndex = sorted.findIndex((e) => e.id === evidence.id);
+    const [merkleProof, tsaRecords] = await Promise.all([
+      computeMerkleProofFor(evidence.id),
+      tsaRepo ? tsaRepo.listForEvidence(evidence.id) : Promise.resolve([]),
+    ]);
+
+    await recordAccess(req, evidence.id, "EXPORT_PROOF_BUNDLE", "Exported portable .deccs.json proof bundle");
 
     const bundle = {
       schemaVersion: "DECCS-PROOF-1.0",
-      standard: "ISO/IEC 27037 & Cameroon Law No. 2010/012",
+      standard: "ISO/IEC 27037, Cameroon Law No. 2010/012 & Law No. 2024/017",
       exportedAt: Date.now(),
       exportedBy: { id: req.user.id, fullName: req.user.fullName, role: req.user.role },
       evidence: {
@@ -427,13 +717,8 @@ export function evidenceRoutes({
         status: evidence.status,
       },
       integrityVerification: verification,
-      merkleProof: {
-        globalMerkleRoot: tree.root,
-        exhibitCount: sorted.length,
-        leafIndex,
-        leafPreimage: leaves[leafIndex],
-        proofPath: tree.getProof(leafIndex),
-      },
+      merkleProof,
+      trustedTimestamps: tsaRecords,
       latestAnchor,
       verifiedImageForensics: logs
         .filter((l) => l.action === "IMAGE_FORENSICS_EXECUTED")

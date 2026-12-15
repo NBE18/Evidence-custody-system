@@ -211,6 +211,7 @@ test("Binary/Trailer inspector catches appended ZIP payload after JPEG EOI (FF D
 
   // Tamper file on disk -> quarantine blocks image forensics (409)
   const encPath = path.join(storageDir, ev.storagePath);
+  fs.chmodSync(encPath, 0o600);
   const diskBytes = fs.readFileSync(encPath);
   diskBytes[0] ^= 0xff;
   fs.writeFileSync(encPath, diskBytes);

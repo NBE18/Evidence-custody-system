@@ -1,5 +1,17 @@
 import { useMemo, useState } from "react";
-import { RefreshCw, Plus, Copy, Check, ArrowRightLeft, Search } from "lucide-react";
+import {
+  RefreshCw,
+  Plus,
+  Copy,
+  Check,
+  ArrowRightLeft,
+  Search,
+  Clock,
+  ShieldCheck,
+  ChevronDown,
+  ChevronRight,
+} from "lucide-react";
+import { api } from "../api.js";
 
 function formatShortTimestamp(ms) {
   if (!ms) return "—";
@@ -70,6 +82,45 @@ export function AuditView({
   const [copiedMerkle, setCopiedMerkle] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL"); // "ALL" | "INTACT" | "TAMPERED"
+  const [stampingMerkle, setStampingMerkle] = useState(false);
+  const [tsaNotice, setTsaNotice] = useState("");
+  const [showAccessLogs, setShowAccessLogs] = useState(false);
+  const [accessLogs, setAccessLogs] = useState([]);
+  const [loadingAccessLogs, setLoadingAccessLogs] = useState(false);
+
+  const canViewAccessLogs = user.role === "ADMIN" || user.role === "AUDITOR";
+
+  async function handleTimestampMerkle() {
+    setStampingMerkle(true);
+    setTsaNotice("");
+    try {
+      const res = await api.timestampMerkleRoot();
+      setTsaNotice(
+        `RFC 3161 UTC anchor sealed at ${res.timestamp.stampedAtUtc} (${res.timestamp.tsaProvider})`
+      );
+      onRunAudit();
+    } catch (err) {
+      setTsaNotice(err.message);
+    } finally {
+      setStampingMerkle(false);
+    }
+  }
+
+  async function handleToggleAccessLogs() {
+    const next = !showAccessLogs;
+    setShowAccessLogs(next);
+    if (next) {
+      setLoadingAccessLogs(true);
+      try {
+        const res = await api.listAccessAuditLogs(null, 60);
+        setAccessLogs(res.logs || []);
+      } catch {
+        setAccessLogs([]);
+      } finally {
+        setLoadingAccessLogs(false);
+      }
+    }
+  }
 
   const totals = overview?.totals || {
     openCases: 0,
@@ -218,11 +269,33 @@ export function AuditView({
             </span>
           </div>
           <div className="merkle-bar-hash">{overview?.merkleRoot || "0".repeat(64)}</div>
+          {overview?.latestMerkleTimestamp && (
+            <div className="mono" style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 4 }}>
+              RFC 3161 Anchor: {overview.latestMerkleTimestamp.stampedAtUtc} ·{" "}
+              {overview.latestMerkleTimestamp.tsaProvider}
+            </div>
+          )}
+          {tsaNotice && (
+            <div className="mono" style={{ fontSize: 11, color: "var(--status-ok)", marginTop: 4 }}>
+              {tsaNotice}
+            </div>
+          )}
         </div>
-        <button className="btn btn-secondary btn-sm" onClick={copyMerkle}>
-          {copiedMerkle ? <Check size={13} /> : <Copy size={13} />}
-          {copiedMerkle ? "Copied" : "Copy root"}
-        </button>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button
+            className="btn btn-secondary btn-sm"
+            disabled={stampingMerkle}
+            onClick={handleTimestampMerkle}
+            title="Anchor the current global Merkle root with an RFC 3161 Trusted Timestamp"
+          >
+            <Clock size={13} />
+            {stampingMerkle ? "Stamping..." : "Stamp RFC 3161"}
+          </button>
+          <button className="btn btn-secondary btn-sm" onClick={copyMerkle}>
+            {copiedMerkle ? <Check size={13} /> : <Copy size={13} />}
+            {copiedMerkle ? "Copied" : "Copy root"}
+          </button>
+        </div>
       </div>
 
       {/* Exhibit Integrity Ledger */}
@@ -323,7 +396,13 @@ export function AuditView({
                       </td>
                       <td>
                         {item.overallValid ? (
-                          <span className="tag tag-ok">{t.intactBadge}</span>
+                          item.integrityStatus === "DISPOSED" ? (
+                            <span className="tag" title="Law No. 2024/017 Crypto-Shredded Disposal">
+                              DISPOSED
+                            </span>
+                          ) : (
+                            <span className="tag tag-ok">{t.intactBadge}</span>
+                          )
                         ) : (
                           <div>
                             <span className="tag tag-breach" title={issue.code}>
@@ -359,6 +438,91 @@ export function AuditView({
           </table>
         </div>
       </div>
+
+      {/* Law No. 2024/017 Read & Access Audit Trail (Admin / Auditor) */}
+      {canViewAccessLogs && (
+        <div className="panel" style={{ marginTop: 20 }}>
+          <div className="panel-header">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ paddingLeft: 0, fontWeight: 700, fontSize: 14, color: "var(--ink-primary)" }}
+              onClick={handleToggleAccessLogs}
+            >
+              {showAccessLogs ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+              <ShieldCheck size={14} />
+              Access Audit Trail (Law No. 2024/017 — Personal Data Protection)
+            </button>
+            {showAccessLogs && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={loadingAccessLogs}
+                onClick={async () => {
+                  setLoadingAccessLogs(true);
+                  try {
+                    const res = await api.listAccessAuditLogs(null, 60);
+                    setAccessLogs(res.logs || []);
+                  } finally {
+                    setLoadingAccessLogs(false);
+                  }
+                }}
+              >
+                <RefreshCw size={12} /> {loadingAccessLogs ? "Loading..." : "Refresh logs"}
+              </button>
+            )}
+          </div>
+          {showAccessLogs && (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Timestamp</th>
+                    <th>Officer</th>
+                    <th>Role</th>
+                    <th>Action</th>
+                    <th>Exhibit</th>
+                    <th>Source IP</th>
+                    <th>Reason / Context</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {accessLogs.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        style={{ textAlign: "center", padding: 24, color: "var(--ink-muted)" }}
+                      >
+                        {loadingAccessLogs
+                          ? "Loading append-only access audit logs..."
+                          : "No access events logged yet."}
+                      </td>
+                    </tr>
+                  ) : (
+                    accessLogs.map((row) => (
+                      <tr key={row.id}>
+                        <td className="mono">{formatShortTimestamp(row.timestampMs)}</td>
+                        <td>{row.userName || "System"}</td>
+                        <td>
+                          <span className="tag">{row.userRole}</span>
+                        </td>
+                        <td>
+                          <span className="tag">{row.action}</span>
+                        </td>
+                        <td className="mono">{row.evidenceId || "—"}</td>
+                        <td className="mono" style={{ color: "var(--ink-muted)" }}>
+                          {row.ipAddress || "—"}
+                        </td>
+                        <td style={{ fontSize: 12.5 }}>{row.reason || "—"}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

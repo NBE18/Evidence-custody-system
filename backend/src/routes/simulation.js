@@ -2,6 +2,10 @@ import fs from "fs";
 import path from "path";
 import { Router } from "express";
 import { HttpError, requireRole } from "../middleware/auth.js";
+import {
+  lockVaultFileReadOnly,
+  unlockVaultFileWritable,
+} from "../services/encryptedStorage.js";
 
 /**
  * Interactive Defense Red-Team Attack Lab (ADMIN / INVESTIGATOR only).
@@ -54,6 +58,7 @@ export function simulationRoutes({
     if (type === "disk_bitflip") {
       if (!fs.existsSync(encPath)) throw new HttpError(404, "Vault file missing");
       if (!fs.existsSync(p.fileBak)) fs.copyFileSync(encPath, p.fileBak);
+      unlockVaultFileWritable(encPath);
       const buf = fs.readFileSync(encPath);
       buf[0] ^= 0x01; // Flip exactly 1 single bit in ciphertext
       fs.writeFileSync(encPath, buf);
@@ -148,7 +153,9 @@ export function simulationRoutes({
     const restored = [];
 
     if (fs.existsSync(p.fileBak)) {
+      unlockVaultFileWritable(encPath);
       fs.copyFileSync(p.fileBak, encPath);
+      lockVaultFileReadOnly(encPath);
       fs.rmSync(p.fileBak, { force: true });
       restored.push("disk_bitflip");
     }

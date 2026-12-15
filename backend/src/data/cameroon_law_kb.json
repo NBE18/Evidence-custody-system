@@ -636,5 +636,55 @@
       "evidence", "preuve", "forensic", "investigation", "enquete", "seizure", "saisie", "cybercrime",
       "cybercriminalite", "digital", "numerique", "audit", "incident", "device", "laptop", "usb"
     ]
+  },
+  {
+    "id": "L2024_017_DATA",
+    "category_en": "Personal Data Protection, Unlawful Processing & Privacy Breach",
+    "category_fr": "Protection des Données Personnelles & Atteinte à la Vie Privée",
+    "law_name": "Law No. 2024/017 of 23 December 2024 (Personal Data Protection in Cameroon)",
+    "short_citation": "Law 2024/017 (Data Protection)",
+    "article_number": "Personal Data Security, Access Audit & Retention Provisions",
+    "offense_title": {
+      "en": "Unlawful Processing, Unauthorized Disclosure, or Failure to Safeguard Personal Data",
+      "fr": "Traitement illicite, divulgation non autorisée ou défaut de sécurisation de données personnelles"
+    },
+    "legal_definition": {
+      "en": "Prohibits collecting, accessing, disclosing, or retaining personal data without lawful basis, mandates encryption and full read/access audit logging, and requires secure disposal once legal retention expires.",
+      "fr": "Interdit la collecte, la consultation, la divulgation ou la conservation de données à caractère personnel sans base légale, impose le chiffrement, la journalisation complète des accès et la destruction sécurisée à l'issue de la durée légale."
+    },
+    "constitutive_elements": {
+      "en": [
+        "Personal or sensitive data processed, accessed, leaked, or retained beyond authorized legal purpose",
+        "Absence of valid legal basis, judicial authorization, or data-subject consent",
+        "Breach of confidentiality, encryption, access-logging, or lawful disposal obligations"
+      ],
+      "fr": [
+        "Données personnelles ou sensibles traitées, consultées, divulguées ou conservées au-delà de la finalité légale",
+        "Absence de base légale, d'autorisation judiciaire ou de consentement valide",
+        "Manquement aux obligations de confidentialité, chiffrement, traçabilité des consultations ou destruction sécurisée"
+      ]
+    },
+    "statutory_penalties": {
+      "imprisonment_en": "Administrative sanctions, data-processing suspension, and criminal penalties under Cameroon personal data protection & cybercrime statutes",
+      "imprisonment_fr": "Sanctions administratives, suspension du traitement et peines pénales prévues par la législation camerounaise sur les données personnelles",
+      "fine_fcfa": "Statutory administrative & penal fines per Law No. 2024/017"
+    },
+    "forensic_requirements": {
+      "en": [
+        "Maintain append-only access audit logs recording every view, verification, download, and export (actor, role, IP, timestamp)",
+        "Encrypt all stored digital exhibits at rest with AES-256-GCM and apply least-privilege RBAC",
+        "Execute audited crypto-shredding disposal when legally mandated while preserving anonymized cryptographic proof"
+      ],
+      "fr": [
+        "Tenir un journal d'accès inaltérable enregistrant chaque consultation, vérification, téléchargement et export (acteur, rôle, IP, horodatage)",
+        "Chiffrer tous les scellés au repos en AES-256-GCM avec contrôle d'accès par rôle (moindre privilège)",
+        "Procéder à une destruction sécurisée (crypto-effacement) sur réquisition légale tout en conservant la preuve cryptographique anonymisée"
+      ]
+    },
+    "keywords": [
+      "personal data", "donnees personnelles", "data protection", "protection des donnees", "privacy",
+      "vie privee", "data leak", "fuite de donnees", "gdpr", "2024/017", "retention", "disposal",
+      "unauthorized disclosure", "divulgation", "pii", "medical records", "kyc leak", "database leak"
+    ]
   }
 ]

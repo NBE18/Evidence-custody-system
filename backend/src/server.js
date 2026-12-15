@@ -4,6 +4,8 @@ import { createUserRepo } from "./repositories/userRepo.js";
 import { createCaseRepo } from "./repositories/caseRepo.js";
 import { createEvidenceRepo } from "./repositories/evidenceRepo.js";
 import { createHandoverRepo } from "./repositories/handoverRepo.js";
+import { createTsaRepo } from "./repositories/tsaRepo.js";
+import { createAccessAuditRepo } from "./repositories/accessAuditRepo.js";
 import { createApp } from "./app.js";
 
 const config = loadConfig();
@@ -15,10 +17,12 @@ const adminPool = config.databaseUrl.startsWith("pglite://")
   : pool;
 
 const app = createApp({
-  userRepo: createUserRepo(pool),
+  userRepo: createUserRepo(pool, { masterKey: config.fileEncryptionKey }),
   caseRepo: createCaseRepo(pool),
   evidenceRepo: createEvidenceRepo(pool),
   handoverRepo: createHandoverRepo(pool),
+  tsaRepo: createTsaRepo(pool),
+  accessAuditRepo: createAccessAuditRepo(pool),
   adminPool,
   storageDir: config.storageDir,
   fileEncryptionKey: config.fileEncryptionKey,
