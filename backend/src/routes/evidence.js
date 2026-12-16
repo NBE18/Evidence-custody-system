@@ -695,10 +695,8 @@ export function evidenceRoutes({
       );
     }
 
-    const reqMode = String(req.query.mode || "auto").toLowerCase();
-    const useEnterpriseTemplate =
-      reqMode === "enterprise" ||
-      (reqMode === "auto" && req.user.sectorMode === "ENTERPRISE_PRIVATE");
+    // Strictly enforce sector boundary: export template is locked to the caller's organization sector_mode
+    const useEnterpriseTemplate = req.user.sectorMode === "ENTERPRISE_PRIVATE";
     const includeEscalationAnnex =
       req.query.includeEscalationAnnex === "true" ||
       req.query.includeEscalationAnnex === "1";

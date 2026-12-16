@@ -10,7 +10,6 @@ import {
   ShieldCheck,
   Scale,
   Terminal,
-  Building2,
 } from "lucide-react";
 import { api, getSavedToken, saveToken } from "./api.js";
 import { formatRoleLabel, getSectorTerms, translations } from "./i18n.js";
@@ -221,34 +220,6 @@ export function App() {
   const displayRole =
     user.roleLabels?.[lang] || formatRoleLabel(user.role, user.sectorMode, lang);
 
-  async function handleQuickSwitchSector() {
-    const toEnterprise = user.sectorMode !== "ENTERPRISE_PRIVATE";
-    const pairedEmailByRole = toEnterprise
-      ? {
-          ADMIN: "ciso@unionbank.cm",
-          INVESTIGATOR: "responder@unionbank.cm",
-          ANALYST: "dfir@unionbank.cm",
-          AUDITOR: "counsel@unionbank.cm",
-        }
-      : {
-          ADMIN: "admin@cyber.cm",
-          INVESTIGATOR: "investigator@cyber.cm",
-          ANALYST: "analyst@cyber.cm",
-          AUDITOR: "auditor@cyber.cm",
-        };
-    const nextEmail = pairedEmailByRole[user.role] || pairedEmailByRole.INVESTIGATOR;
-    setGlobalError("");
-    try {
-      setSelectedCaseId("");
-      setActiveEvidenceId(null);
-      await handleLogin(nextEmail, "CyberDefense2026!");
-    } catch (err) {
-      setGlobalError(
-        `${err.message} (Run 'npm run seed-demo' in backend/ to provision demo sector workspaces.)`
-      );
-    }
-  }
-
   return (
     <div className="app-layout">
       <aside className="sidebar">
@@ -388,23 +359,6 @@ export function App() {
             </span>
           </div>
           <div className="topbar-actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            {DEMO_MODE && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                title="Sandbox quick-switch between Judicial Law Enforcement and Private Enterprise SOC workspaces"
-                onClick={handleQuickSwitchSector}
-              >
-                {sectorTerms.isEnterprise ? <Scale size={13} /> : <Building2 size={13} />}
-                {sectorTerms.isEnterprise
-                  ? lang === "fr"
-                    ? "Basculer: Police / Justice"
-                    : "Switch: Judicial Unit"
-                  : lang === "fr"
-                  ? "Basculer: Banque / Entreprise"
-                  : "Switch: Enterprise SOC"}
-              </button>
-            )}
             <div className="lang-switch" role="group" aria-label="Language">
               <button
                 type="button"
