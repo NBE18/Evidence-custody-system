@@ -460,14 +460,17 @@ export function LoginView({
             )}
 
             <div className="field">
-              <label htmlFor="login-email">{t.emailLabel}</label>
+              <label htmlFor="login-email">
+                {lang === "fr" ? "Courriel professionnel / officier" : "Official / Work email"}
+              </label>
               <input
                 id="login-email"
                 type="email"
+                autoComplete="username"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="officer@cyber.cm"
+                placeholder="officer@cyber.cm or responder@unionbank.cm"
               />
             </div>
 
