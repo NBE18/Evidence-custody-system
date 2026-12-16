@@ -10,9 +10,10 @@ import {
   ShieldCheck,
   Scale,
   Terminal,
+  Building2,
 } from "lucide-react";
 import { api, getSavedToken, saveToken } from "./api.js";
-import { translations } from "./i18n.js";
+import { formatRoleLabel, getSectorTerms, translations } from "./i18n.js";
 import { LoginView } from "./components/LoginView.jsx";
 import { AuditView } from "./components/AuditView.jsx";
 import { CasesView } from "./components/CasesView.jsx";
@@ -216,6 +217,37 @@ export function App() {
   ).length;
   const canUseAttackLab =
     DEMO_MODE && (user.role === "ADMIN" || user.role === "INVESTIGATOR");
+  const sectorTerms = getSectorTerms(lang, user.sectorMode, user.sectorSubtype);
+  const displayRole =
+    user.roleLabels?.[lang] || formatRoleLabel(user.role, user.sectorMode, lang);
+
+  async function handleQuickSwitchSector() {
+    const toEnterprise = user.sectorMode !== "ENTERPRISE_PRIVATE";
+    const pairedEmailByRole = toEnterprise
+      ? {
+          ADMIN: "ciso@unionbank.cm",
+          INVESTIGATOR: "responder@unionbank.cm",
+          ANALYST: "dfir@unionbank.cm",
+          AUDITOR: "counsel@unionbank.cm",
+        }
+      : {
+          ADMIN: "admin@cyber.cm",
+          INVESTIGATOR: "investigator@cyber.cm",
+          ANALYST: "analyst@cyber.cm",
+          AUDITOR: "auditor@cyber.cm",
+        };
+    const nextEmail = pairedEmailByRole[user.role] || pairedEmailByRole.INVESTIGATOR;
+    setGlobalError("");
+    try {
+      setSelectedCaseId("");
+      setActiveEvidenceId(null);
+      await handleLogin(nextEmail, "CyberDefense2026!");
+    } catch (err) {
+      setGlobalError(
+        `${err.message} (Run 'npm run seed-demo' in backend/ to provision demo sector workspaces.)`
+      );
+    }
+  }
 
   return (
     <div className="app-layout">
@@ -225,7 +257,9 @@ export function App() {
             <img src="/logo-mark.png" alt="DECCS Cameroon Emblem" className="brand-logo-mark" />
             <div>
               <div className="wordmark">{t.appTitle}</div>
-              <div className="sidebar-sub">Republic of Cameroon</div>
+              <div className="sidebar-sub">
+                {user.organizationSlug?.toUpperCase() || "Republic of Cameroon"}
+              </div>
             </div>
           </div>
         </div>
@@ -306,7 +340,7 @@ export function App() {
               onClick={() => setTab("users")}
             >
               <span className="nav-btn-left">
-                <Users size={15} /> {t.navUsers}
+                <Users size={15} /> {sectorTerms.navUsersLabel}
               </span>
             </button>
           )}
@@ -329,7 +363,12 @@ export function App() {
         <div className="sidebar-footer">
           <div className="user-meta">
             <strong>{user.fullName}</strong>
-            <small>{user.role}</small>
+            <small title={user.role}>{displayRole}</small>
+            {user.organizationName && (
+              <small style={{ color: "var(--accent)", fontWeight: 600 }}>
+                {user.organizationName}
+              </small>
+            )}
           </div>
           <button className="btn btn-secondary btn-sm" onClick={handleLogout}>
             <LogOut size={13} /> {t.signOut}
@@ -341,9 +380,31 @@ export function App() {
         <header className="topbar">
           <div className="topbar-title">
             <h1>{t.appSubtitle}</h1>
-            <span>{t.standardBadge}</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span>{t.standardBadge}</span>
+              <span className={`tag ${sectorTerms.isEnterprise ? "tag-warn" : "tag-ok"}`}>
+                {sectorTerms.modeBadge}
+              </span>
+            </span>
           </div>
-          <div className="topbar-actions">
+          <div className="topbar-actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {DEMO_MODE && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                title="Sandbox quick-switch between Judicial Law Enforcement and Private Enterprise SOC workspaces"
+                onClick={handleQuickSwitchSector}
+              >
+                {sectorTerms.isEnterprise ? <Scale size={13} /> : <Building2 size={13} />}
+                {sectorTerms.isEnterprise
+                  ? lang === "fr"
+                    ? "Basculer: Police / Justice"
+                    : "Switch: Judicial Unit"
+                  : lang === "fr"
+                  ? "Basculer: Banque / Entreprise"
+                  : "Switch: Enterprise SOC"}
+              </button>
+            )}
             <div className="lang-switch" role="group" aria-label="Language">
               <button
                 type="button"
@@ -385,6 +446,7 @@ export function App() {
               t={t}
               lang={lang}
               user={user}
+              sectorTerms={sectorTerms}
               cases={cases}
               onCreateCase={handleCreateCase}
               onChangeStatus={handleChangeCaseStatus}
@@ -399,7 +461,9 @@ export function App() {
           {tab === "evidence" && (
             <EvidenceView
               t={t}
+              lang={lang}
               user={user}
+              sectorTerms={sectorTerms}
               cases={cases}
               evidenceList={evidenceList}
               selectedCaseId={selectedCaseId}
@@ -424,7 +488,9 @@ export function App() {
 
           {tab === "handovers" && (
             <HandoversView
+              lang={lang}
               user={user}
+              sectorTerms={sectorTerms}
               handovers={handovers}
               onMutated={() => refreshWorkspace(user)}
               onInspectEvidence={(id) => setActiveEvidenceId(id)}
@@ -433,14 +499,18 @@ export function App() {
 
           {tab === "security" && (
             <SecurityOpsView
+              lang={lang}
               user={user}
+              sectorTerms={sectorTerms}
               evidenceList={evidenceList}
               onInspectEvidence={(id) => setActiveEvidenceId(id)}
               onAlertsChanged={(count) => setOpenSecurityAlerts(count)}
             />
           )}
 
-          {tab === "courtroom" && <CourtroomVerifierView t={t} />}
+          {tab === "courtroom" && (
+            <CourtroomVerifierView t={t} lang={lang} user={user} sectorTerms={sectorTerms} />
+          )}
 
           {tab === "attacklab" && canUseAttackLab && (
             <AttackLabView
@@ -453,6 +523,8 @@ export function App() {
           {tab === "users" && user.role === "ADMIN" && (
             <UsersView
               t={t}
+              lang={lang}
+              sectorTerms={sectorTerms}
               currentUser={user}
               users={usersList}
               onCreateUser={handleCreateUser}
@@ -464,6 +536,7 @@ export function App() {
 
       {intakeCaseId !== null && (
         <EvidenceIntakeModal
+          sectorTerms={sectorTerms}
           cases={cases}
           defaultCaseId={intakeCaseId}
           onClose={() => setIntakeCaseId(null)}
@@ -474,7 +547,9 @@ export function App() {
       {activeEvidenceId && (
         <EvidenceDossierModal
           t={t}
+          lang={lang}
           user={user}
+          sectorTerms={sectorTerms}
           evidenceId={activeEvidenceId}
           onClose={() => setActiveEvidenceId(null)}
           onMutated={() => refreshWorkspace(user)}

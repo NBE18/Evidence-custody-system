@@ -131,6 +131,36 @@ export function buildHandoverDigest({
 }
 
 /**
+ * Canonical SHA-256 digest for Enterprise-to-Law-Enforcement Judicial Escalation,
+ * signed by both the Enterprise Custodian (`ACQUIRER`) and General Counsel (`REVIEWER`).
+ */
+export function buildEscalationDigest({
+  evidenceId,
+  caseId,
+  fromOrgId,
+  targetOrgId,
+  enterpriseFreezeHash,
+  requisitionRef,
+  summaryNotes,
+}) {
+  return crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify([
+        "JUDICIAL_ESCALATION_V1",
+        evidenceId,
+        caseId,
+        fromOrgId,
+        targetOrgId,
+        enterpriseFreezeHash,
+        requisitionRef,
+        summaryNotes,
+      ])
+    )
+    .digest("hex");
+}
+
+/**
  * Ensures the officer has an Ed25519 key pair and signs `payload`.
  * Returns { signature, publicKeyFp, publicKeyPem } or null if signing is unavailable.
  */

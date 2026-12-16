@@ -23,11 +23,16 @@ import {
   buildCustodyReportPdf,
   generateEvidenceQr,
 } from "../services/reportService.js";
-import { signAsOfficer } from "../services/ed25519Service.js";
+import {
+  buildEscalationDigest,
+  signAsOfficer,
+  verifyOfficerSignature,
+} from "../services/ed25519Service.js";
 import { requestTrustedTimestamp } from "../services/tsaService.js";
 import {
   buildBilingualCourtReportPdf,
   buildCourtPackageManifest,
+  buildEnterprisePreservationPdf,
   streamCourtPackageZip,
 } from "../services/courtPackageService.js";
 import {
@@ -35,6 +40,7 @@ import {
   CAMEROON_EXTERNAL_ENTITIES,
   evaluateStatutoryReportability,
 } from "../services/securityOpsService.js";
+import { DEFAULT_JUDICIAL_ORG_ID } from "../services/sectorRoleService.js";
 
 const EVIDENCE_STATUSES = ["IN_CUSTODY", "IN_ANALYSIS", "RELEASED", "DISPOSED"];
 
@@ -42,7 +48,9 @@ export function evidenceRoutes({
   evidenceRepo,
   caseRepo,
   userRepo,
+  organizationRepo = null,
   handoverRepo = null,
+  escalationRepo = null,
   tsaRepo = null,
   accessAuditRepo = null,
   securityOpsRepo = null,
@@ -59,16 +67,37 @@ export function evidenceRoutes({
 
   const upload = multer({
     dest: incomingDir,
-    limits: { fileSize: 5 * 1024 * 1024 * 1024 }, // up to 5 GB disk images via disk streaming
+    limits: { fileSize: 5 * 1024 * 1024 * 1024 },
   });
 
   const signFn = (uid, hash) =>
     signAsOfficer(userRepo, uid, hash, fileEncryptionKey);
 
+  async function findVisibleEvidence(req, id) {
+    const evidence = await evidenceRepo.findById(id, {
+      organizationId: req.user.organizationId,
+    });
+    if (!evidence) throw new HttpError(404, "Evidence not found");
+    return evidence;
+  }
+
+  function assertNotEnterpriseFrozen(evidence, user) {
+    if (
+      evidence.enterpriseFrozenAt &&
+      evidence.organizationId === user.organizationId
+    ) {
+      throw new HttpError(
+        409,
+        "Enterprise custody timeline is frozen following formal Judicial Escalation"
+      );
+    }
+  }
+
   async function recordAccess(req, evidenceId, action, reason = null) {
     if (!accessAuditRepo) return;
     try {
       await accessAuditRepo.logAccess({
+        organizationId: req.user?.organizationId || DEFAULT_JUDICIAL_ORG_ID,
         evidenceId,
         userId: req.user?.id ?? null,
         userRole: req.user?.role ?? "UNKNOWN",
@@ -82,8 +111,8 @@ export function evidenceRoutes({
     }
   }
 
-  async function computeMerkleProofFor(evidenceId) {
-    const all = await evidenceRepo.list();
+  async function computeMerkleProofFor(evidenceId, organizationId = null) {
+    const all = await evidenceRepo.list({ organizationId });
     const sorted = [...all].sort((a, b) => a.id.localeCompare(b.id));
     const leaves = [];
     for (const ev of sorted) {
@@ -101,6 +130,31 @@ export function evidenceRoutes({
     };
   }
 
+  async function collectOfficerPublicKeys(logs, handovers = [], escalation = null) {
+    const officerPublicKeys = {};
+    const actorIds = new Set(logs.map((l) => l.userId));
+    for (const h of handovers) {
+      actorIds.add(h.fromUserId);
+      actorIds.add(h.toUserId);
+    }
+    if (escalation?.custodianUserId) actorIds.add(escalation.custodianUserId);
+    if (escalation?.counselUserId) actorIds.add(escalation.counselUserId);
+    for (const uid of actorIds) {
+      const u = await userRepo.findById(uid);
+      if (u) {
+        officerPublicKeys[u.id] = {
+          fullName: u.fullName,
+          role: u.role,
+          canonicalRole: u.canonicalRole ?? null,
+          organizationName: u.organizationName ?? null,
+          keyFingerprint: u.keyFingerprint ?? null,
+          publicKeyPem: u.publicKeyPem ?? null,
+        };
+      }
+    }
+    return officerPublicKeys;
+  }
+
   // GET /api/evidence?caseId=...&status=...
   router.get("/", async (req, res) => {
     const { caseId, status } = req.query;
@@ -113,7 +167,11 @@ export function evidenceRoutes({
         `status must be one of: ${EVIDENCE_STATUSES.join(", ")}`
       );
     }
-    const items = await evidenceRepo.list({ caseId, status });
+    const items = await evidenceRepo.list({
+      caseId,
+      status,
+      organizationId: req.user.organizationId,
+    });
     res.json({ evidence: items });
   });
 
@@ -132,10 +190,21 @@ export function evidenceRoutes({
         const caseId = requireString(req.body, "caseId", { max: 60 });
         if (!isUuid(caseId)) throw new HttpError(400, "caseId must be a valid UUID");
 
-        const targetCase = await caseRepo.findById(caseId);
+        const targetCase = await caseRepo.findById(caseId, {
+          organizationId: req.user.organizationId,
+        });
         if (!targetCase) throw new HttpError(404, "Case not found");
         if (targetCase.status !== "OPEN") {
           throw new HttpError(400, "Cannot attach evidence to a closed or archived case");
+        }
+        if (
+          targetCase.enterpriseFrozenAt &&
+          targetCase.organizationId === req.user.organizationId
+        ) {
+          throw new HttpError(
+            409,
+            "Enterprise case timeline is frozen following formal Judicial Escalation"
+          );
         }
 
         const description = requireString(req.body, "description", { min: 3, max: 1000 });
@@ -148,7 +217,8 @@ export function evidenceRoutes({
 
         let retentionUntil = null;
         if (req.body?.retentionUntil) {
-          const parsed = Number(req.body.retentionUntil) || Date.parse(req.body.retentionUntil);
+          const parsed =
+            Number(req.body.retentionUntil) || Date.parse(req.body.retentionUntil);
           if (!Number.isNaN(parsed) && parsed > 0) retentionUntil = parsed;
         }
 
@@ -170,6 +240,7 @@ export function evidenceRoutes({
           created = await evidenceRepo.createWithInitialLog({
             evidence: {
               id: evidenceId,
+              organizationId: req.user.organizationId,
               caseId,
               description,
               originalFilename: path.basename(req.file.originalname || "evidence.bin"),
@@ -226,7 +297,12 @@ export function evidenceRoutes({
           });
         }
 
-        await recordAccess(req, created.id, "INGEST", "Initial vault ingestion and SHA-256 sealing");
+        await recordAccess(
+          req,
+          created.id,
+          "INGEST",
+          "Initial vault ingestion and SHA-256 sealing"
+        );
 
         res.status(201).json({
           evidence: created,
@@ -240,14 +316,19 @@ export function evidenceRoutes({
     }
   );
 
-  // GET /api/evidence/:id  -> full details + custody chain + QR code + RFC 3161 timestamps
+  // GET /api/evidence/:id -> full details + custody chain + QR + RFC 3161 + Judicial Escalation state
   router.get("/:id", async (req, res) => {
-    const evidence = await evidenceRepo.findById(req.params.id);
-    if (!evidence) throw new HttpError(404, "Evidence not found");
+    const evidence = await findVisibleEvidence(req, req.params.id);
 
-    const { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
+    const [{ logs, latestAnchor }, trustedTimestamps, judicialEscalation] =
+      await Promise.all([
+        evidenceRepo.getChainAndAnchor(evidence.id),
+        tsaRepo ? tsaRepo.listForEvidence(evidence.id) : Promise.resolve([]),
+        escalationRepo
+          ? escalationRepo.findLatestForEvidence(evidence.id)
+          : Promise.resolve(null),
+      ]);
     const qr = await generateEvidenceQr(evidence, latestAnchor?.entryHash ?? null);
-    const trustedTimestamps = tsaRepo ? await tsaRepo.listForEvidence(evidence.id) : [];
 
     await recordAccess(req, evidence.id, "INSPECT", "Viewed exhibit dossier and custody ledger");
 
@@ -256,6 +337,7 @@ export function evidenceRoutes({
       custodyLog: logs,
       latestAnchor,
       trustedTimestamps,
+      judicialEscalation,
       qrDataUrl: qr.dataUrl,
     });
   });
@@ -266,13 +348,21 @@ export function evidenceRoutes({
     requireRole("ADMIN", "INVESTIGATOR", "ANALYST"),
     async (req, res) => {
       assertOfficerAccredited(req.user);
-      const evidence = await evidenceRepo.findById(req.params.id);
-      if (!evidence) throw new HttpError(404, "Evidence not found");
+      const evidence = await findVisibleEvidence(req, req.params.id);
       if (evidence.status === "DISPOSED") {
         throw new HttpError(410, "Cannot transfer a lawfully disposed exhibit");
       }
+      assertNotEnterpriseFrozen(evidence, req.user);
 
-      if (req.user.role !== "ADMIN" && evidence.currentHolder !== req.user.id) {
+      const isReceivingEscalatedOrg =
+        evidence.escalatedToOrgId &&
+        evidence.escalatedToOrgId === req.user.organizationId;
+
+      if (
+        req.user.role !== "ADMIN" &&
+        !isReceivingEscalatedOrg &&
+        evidence.currentHolder !== req.user.id
+      ) {
         throw new HttpError(
           403,
           "Only the current custodian (or an Admin) can transfer this evidence"
@@ -286,11 +376,18 @@ export function evidenceRoutes({
       }
 
       const recipient = await userRepo.findById(toUserId);
-      if (!recipient || !recipient.isActive) {
+      if (
+        !recipient ||
+        !recipient.isActive ||
+        recipient.organizationId !== req.user.organizationId
+      ) {
         throw new HttpError(404, "Recipient user not found or inactive");
       }
       if (recipient.role === "AUDITOR") {
-        throw new HttpError(400, "Auditors are read-only and cannot hold physical/digital custody");
+        throw new HttpError(
+          400,
+          "Auditors / Legal Reviewers are read-only and cannot hold physical/digital custody"
+        );
       }
       assertOfficerAccredited(recipient);
 
@@ -331,13 +428,21 @@ export function evidenceRoutes({
     requireRole("ADMIN", "INVESTIGATOR", "ANALYST"),
     async (req, res) => {
       assertOfficerAccredited(req.user);
-      const evidence = await evidenceRepo.findById(req.params.id);
-      if (!evidence) throw new HttpError(404, "Evidence not found");
+      const evidence = await findVisibleEvidence(req, req.params.id);
       if (evidence.status === "DISPOSED") {
         throw new HttpError(410, "Cannot log analysis on a lawfully disposed exhibit");
       }
+      assertNotEnterpriseFrozen(evidence, req.user);
 
-      if (req.user.role !== "ADMIN" && evidence.currentHolder !== req.user.id) {
+      const isReceivingEscalatedOrg =
+        evidence.escalatedToOrgId &&
+        evidence.escalatedToOrgId === req.user.organizationId;
+
+      if (
+        req.user.role !== "ADMIN" &&
+        !isReceivingEscalatedOrg &&
+        evidence.currentHolder !== req.user.id
+      ) {
         throw new HttpError(403, "Only the current custodian can log forensic analysis");
       }
 
@@ -362,10 +467,9 @@ export function evidenceRoutes({
     }
   );
 
-  // POST /api/evidence/:id/verify  -> checks disk vault, hash chain, genesis, and Ed25519 signatures
+  // POST /api/evidence/:id/verify
   router.post("/:id/verify", async (req, res) => {
-    const evidence = await evidenceRepo.findById(req.params.id);
-    if (!evidence) throw new HttpError(404, "Evidence not found");
+    const evidence = await findVisibleEvidence(req, req.params.id);
 
     const { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
     const verification = await verifyEvidenceIntegrity({
@@ -384,7 +488,15 @@ export function evidenceRoutes({
       `Integrity verification result: ${verification.status}`
     );
 
-    if (req.body?.recordInLog === true && verification.layers.chain.valid) {
+    const frozenForCaller =
+      evidence.enterpriseFrozenAt &&
+      evidence.organizationId === req.user.organizationId;
+
+    if (
+      req.body?.recordInLog === true &&
+      verification.layers.chain.valid &&
+      !frozenForCaller
+    ) {
       await evidenceRepo.appendLog({
         evidenceId: evidence.id,
         userId: req.user.id,
@@ -403,14 +515,13 @@ export function evidenceRoutes({
     res.json({ verification });
   });
 
-  // GET /api/evidence/:id/download  -> verifies integrity first, logs EXPORTED + access audit, streams decrypted file
+  // GET /api/evidence/:id/download
   router.get(
     "/:id/download",
     requireRole("ADMIN", "INVESTIGATOR", "ANALYST"),
     async (req, res) => {
       assertOfficerAccredited(req.user);
-      const evidence = await evidenceRepo.findById(req.params.id);
-      if (!evidence) throw new HttpError(404, "Evidence not found");
+      const evidence = await findVisibleEvidence(req, req.params.id);
 
       if (evidence.status === "DISPOSED") {
         throw new HttpError(
@@ -436,16 +547,27 @@ export function evidenceRoutes({
         );
       }
 
-      await evidenceRepo.appendLog({
-        evidenceId: evidence.id,
-        userId: req.user.id,
-        action: "EXPORTED",
-        details: { format: "ORIGINAL_FILE", filename: evidence.originalFilename },
-        hmacKey: chainHmacKey,
-        signFn,
-      });
+      const frozenForCaller =
+        evidence.enterpriseFrozenAt &&
+        evidence.organizationId === req.user.organizationId;
 
-      await recordAccess(req, evidence.id, "DOWNLOAD", `Decrypted raw exhibit downloaded (${evidence.originalFilename})`);
+      if (!frozenForCaller) {
+        await evidenceRepo.appendLog({
+          evidenceId: evidence.id,
+          userId: req.user.id,
+          action: "EXPORTED",
+          details: { format: "ORIGINAL_FILE", filename: evidence.originalFilename },
+          hmacKey: chainHmacKey,
+          signFn,
+        });
+      }
+
+      await recordAccess(
+        req,
+        evidence.id,
+        "DOWNLOAD",
+        `Decrypted raw exhibit downloaded (${evidence.originalFilename})`
+      );
 
       const fullPath = path.resolve(storageDir, evidence.storagePath);
       const safeName = evidence.originalFilename.replace(/[^a-zA-Z0-9._-]/g, "_");
@@ -469,10 +591,9 @@ export function evidenceRoutes({
     }
   );
 
-  // GET /api/evidence/:id/report.pdf  -> official court-grade Chain-of-Custody PDF certificate
+  // GET /api/evidence/:id/report.pdf
   router.get("/:id/report.pdf", async (req, res) => {
-    const evidence = await evidenceRepo.findById(req.params.id);
-    if (!evidence) throw new HttpError(404, "Evidence not found");
+    const evidence = await findVisibleEvidence(req, req.params.id);
 
     let { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
     const verification = await verifyEvidenceIntegrity({
@@ -484,42 +605,71 @@ export function evidenceRoutes({
       chainHmacKey,
     });
 
-    if (req.user.role !== "AUDITOR" && verification.layers.chain.valid) {
+    const frozenForCaller =
+      evidence.enterpriseFrozenAt &&
+      evidence.organizationId === req.user.organizationId;
+
+    if (
+      req.user.role !== "AUDITOR" &&
+      verification.layers.chain.valid &&
+      !frozenForCaller
+    ) {
       await evidenceRepo.appendLog({
         evidenceId: evidence.id,
         userId: req.user.id,
         action: "EXPORTED",
-        details: { format: "CHAIN_OF_CUSTODY_PDF", integrityStatus: verification.status },
+        details: {
+          format: "CHAIN_OF_CUSTODY_PDF",
+          integrityStatus: verification.status,
+        },
         hmacKey: chainHmacKey,
         signFn,
       });
       ({ logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id));
     }
 
-    await recordAccess(req, evidence.id, "EXPORT_PDF", "Generated official Chain-of-Custody PDF certificate");
+    await recordAccess(
+      req,
+      evidence.id,
+      "EXPORT_PDF",
+      "Generated official Chain-of-Custody PDF certificate"
+    );
 
-    const pdfBuffer = await buildCustodyReportPdf({
-      evidence,
-      logs,
-      latestAnchor,
-      verification,
-      generatedBy: req.user,
-    });
+    const isEnterprise = req.user.sectorMode === "ENTERPRISE_PRIVATE";
+    const judicialEscalation = escalationRepo
+      ? await escalationRepo.findLatestForEvidence(evidence.id)
+      : null;
+
+    const pdfBuffer = isEnterprise
+      ? await buildEnterprisePreservationPdf({
+          evidence,
+          logs,
+          latestAnchor,
+          verification,
+          judicialEscalation,
+          includeEscalationAnnex: Boolean(judicialEscalation),
+          generatedBy: req.user,
+        })
+      : await buildCustodyReportPdf({
+          evidence,
+          logs,
+          latestAnchor,
+          verification,
+          generatedBy: req.user,
+        });
+
+    const filename = isEnterprise
+      ? `CorporatePreservation_${evidence.id}.pdf`
+      : `ChainOfCustody_${evidence.id}.pdf`;
 
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader(
-      "Content-Disposition",
-      `attachment; filename="ChainOfCustody_${evidence.id}.pdf"`
-    );
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
     res.send(pdfBuffer);
   });
 
-  // GET /api/evidence/:id/court-package.zip -> Standardized Bilingual Court Export Package (.zip)
-  // Contains: raw decrypted exhibit + manifest.json (hashes, chain, Ed25519 keys/sigs, RFC 3161 TSA)
-  //           + Bilingual Court Report PDF (EN Common Law Affidavit + FR Civil Law Procès-Verbal)
+  // GET /api/evidence/:id/court-package.zip?mode=auto|judicial|enterprise&includeEscalationAnnex=true|false
   router.get("/:id/court-package.zip", async (req, res) => {
-    const evidence = await evidenceRepo.findById(req.params.id);
-    if (!evidence) throw new HttpError(404, "Evidence not found");
+    const evidence = await findVisibleEvidence(req, req.params.id);
 
     if (evidence.status === "DISPOSED") {
       throw new HttpError(
@@ -541,17 +691,36 @@ export function evidenceRoutes({
     if (!verification.overallValid) {
       throw new HttpError(
         409,
-        `Integrity check failed (${verification.summary}). Court package export blocked to preserve quarantine.`
+        `Integrity check failed (${verification.summary}). Export blocked to preserve quarantine.`
       );
     }
 
-    if (req.user.role !== "AUDITOR" && verification.layers.chain.valid) {
+    const reqMode = String(req.query.mode || "auto").toLowerCase();
+    const useEnterpriseTemplate =
+      reqMode === "enterprise" ||
+      (reqMode === "auto" && req.user.sectorMode === "ENTERPRISE_PRIVATE");
+    const includeEscalationAnnex =
+      req.query.includeEscalationAnnex === "true" ||
+      req.query.includeEscalationAnnex === "1";
+
+    const frozenForCaller =
+      evidence.enterpriseFrozenAt &&
+      evidence.organizationId === req.user.organizationId;
+
+    if (
+      req.user.role !== "AUDITOR" &&
+      verification.layers.chain.valid &&
+      !frozenForCaller
+    ) {
       await evidenceRepo.appendLog({
         evidenceId: evidence.id,
         userId: req.user.id,
         action: "EXPORTED",
         details: {
-          format: "BILINGUAL_COURT_PACKAGE_ZIP",
+          format: useEnterpriseTemplate
+            ? "CORPORATE_EVIDENTIARY_PACKAGE_ZIP"
+            : "BILINGUAL_COURT_PACKAGE_ZIP",
+          includeEscalationAnnex,
           standards: ["CPC-2005", "LAW-2010/012", "LAW-2024/017", "ISO/IEC-27037"],
         },
         hmacKey: chainHmacKey,
@@ -564,33 +733,32 @@ export function evidenceRoutes({
       req,
       evidence.id,
       "EXPORT_COURT_PACKAGE",
-      "Exported Bilingual Court Package (.zip: Exhibit + manifest.json + EN/FR Report PDF)"
+      useEnterpriseTemplate
+        ? "Exported Corporate Evidentiary & Digital Preservation Package (.zip)"
+        : "Exported Bilingual Court Package (.zip: Exhibit + manifest.json + EN/FR Report PDF)"
     );
 
-    const [merkleProof, tsaRecords, allHandovers] = await Promise.all([
-      computeMerkleProofFor(evidence.id),
-      tsaRepo ? tsaRepo.listForEvidence(evidence.id) : Promise.resolve([]),
-      handoverRepo ? handoverRepo.list({}) : Promise.resolve([]),
-    ]);
+    const [merkleProof, tsaRecords, allHandovers, judicialEscalation] =
+      await Promise.all([
+        computeMerkleProofFor(evidence.id, req.user.organizationId),
+        tsaRepo ? tsaRepo.listForEvidence(evidence.id) : Promise.resolve([]),
+        handoverRepo
+          ? handoverRepo.list({ organizationId: req.user.organizationId })
+          : Promise.resolve([]),
+        escalationRepo
+          ? escalationRepo.findLatestForEvidence(evidence.id)
+          : Promise.resolve(null),
+      ]);
     const exhibitHandovers = allHandovers.filter((h) => h.evidenceId === evidence.id);
+    const officerPublicKeys = await collectOfficerPublicKeys(
+      logs,
+      exhibitHandovers,
+      judicialEscalation
+    );
 
-    const officerPublicKeys = {};
-    const actorIds = new Set(logs.map((l) => l.userId));
-    for (const h of exhibitHandovers) {
-      actorIds.add(h.fromUserId);
-      actorIds.add(h.toUserId);
-    }
-    for (const uid of actorIds) {
-      const u = await userRepo.findById(uid);
-      if (u) {
-        officerPublicKeys[u.id] = {
-          fullName: u.fullName,
-          role: u.role,
-          keyFingerprint: u.keyFingerprint ?? null,
-          publicKeyPem: u.publicKeyPem ?? null,
-        };
-      }
-    }
+    const packageProfile = useEnterpriseTemplate
+      ? "ENTERPRISE_EVIDENTIARY_PACKAGE"
+      : "JUDICIAL_COURT_PACKAGE";
 
     const manifest = buildCourtPackageManifest({
       evidence,
@@ -602,9 +770,376 @@ export function evidenceRoutes({
       handovers: exhibitHandovers,
       officerPublicKeys,
       generatedBy: req.user,
+      packageProfile,
+      judicialEscalation,
     });
 
-    const bilingualPdfBuffer = await buildBilingualCourtReportPdf({
+    const bilingualPdfBuffer = useEnterpriseTemplate
+      ? await buildEnterprisePreservationPdf({
+          evidence,
+          logs,
+          latestAnchor,
+          verification,
+          tsaRecords,
+          merkleProof,
+          judicialEscalation,
+          includeEscalationAnnex,
+          generatedBy: req.user,
+        })
+      : await buildBilingualCourtReportPdf({
+          evidence,
+          logs,
+          latestAnchor,
+          verification,
+          tsaRecords,
+          merkleProof,
+          handovers: exhibitHandovers,
+          generatedBy: req.user,
+        });
+
+    const fullPath = path.resolve(storageDir, evidence.storagePath);
+    const decryptedStream = openDecryptedStream(
+      fullPath,
+      {
+        encryptionIv: evidence.encryptionIv,
+        encryptionTag: evidence.encryptionTag,
+      },
+      fileEncryptionKey
+    );
+
+    await streamCourtPackageZip({
+      res,
+      evidence,
+      decryptedStream,
+      manifest,
+      bilingualPdfBuffer,
+      zipFilename: useEnterpriseTemplate
+        ? `CorporatePackage_${evidence.id}.zip`
+        : `CourtPackage_${evidence.id}.zip`,
+      pdfEntryName: useEnterpriseTemplate
+        ? `Corporate_Preservation_Certificate_${evidence.id}.pdf`
+        : `Bilingual_Court_Report_${evidence.id}.pdf`,
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // ENTERPRISE-TO-LAW-ENFORCEMENT ESCALATION BRIDGE (Cameroon 2005 CPC & Law 2010/012)
+  // ---------------------------------------------------------------------------
+
+  // GET /api/evidence/:id/escalation
+  router.get("/:id/escalation", async (req, res) => {
+    const evidence = await findVisibleEvidence(req, req.params.id);
+    const escalation = escalationRepo
+      ? await escalationRepo.findLatestForEvidence(evidence.id)
+      : null;
+    res.json({ escalation });
+  });
+
+  // POST /api/evidence/:id/escalate-judicial
+  // Step 1: Enterprise Custodian (`ACQUIRER`/`INVESTIGATOR` or `ADMIN`) initiates referral
+  //         and signs the canonical escalation digest with Ed25519.
+  router.post(
+    "/:id/escalate-judicial",
+    requireRole("ADMIN", "INVESTIGATOR"),
+    async (req, res) => {
+      if (!escalationRepo) {
+        throw new HttpError(503, "Judicial escalation repository unavailable");
+      }
+      assertOfficerAccredited(req.user);
+      const evidence = await findVisibleEvidence(req, req.params.id);
+      if (evidence.organizationId !== req.user.organizationId) {
+        throw new HttpError(403, "Only the originating organization can initiate escalation");
+      }
+      if (evidence.status === "DISPOSED" || evidence.compromisedAt) {
+        throw new HttpError(409, "Disposed or unrecoverable exhibits cannot be escalated");
+      }
+      if (evidence.enterpriseFrozenAt) {
+        throw new HttpError(409, "Exhibit has already been escalated and frozen");
+      }
+
+      const existing = await escalationRepo.findLatestForEvidence(evidence.id);
+      if (existing && existing.status === "PENDING_COUNSEL_SIGNOFF") {
+        throw new HttpError(
+          409,
+          "A pending Judicial Escalation already awaits General Counsel countersignature"
+        );
+      }
+
+      const targetOrgId = req.body?.targetOrgId
+        ? String(req.body.targetOrgId)
+        : DEFAULT_JUDICIAL_ORG_ID;
+      if (!isUuid(targetOrgId)) {
+        throw new HttpError(400, "targetOrgId must be a valid organization UUID");
+      }
+      if (targetOrgId === evidence.organizationId) {
+        throw new HttpError(
+          400,
+          "Target organization must be a distinct Law Enforcement / Judicial body"
+        );
+      }
+      if (organizationRepo) {
+        const targetOrg = await organizationRepo.findById(targetOrgId);
+        if (!targetOrg || targetOrg.sectorMode !== "JUDICIAL_LAW_ENFORCEMENT") {
+          throw new HttpError(
+            400,
+            "Target organization must operate in JUDICIAL_LAW_ENFORCEMENT mode"
+          );
+        }
+      }
+
+      const requisitionRef = requireString(req.body, "requisitionRef", {
+        min: 3,
+        max: 240,
+      });
+      const summaryNotes = requireString(req.body, "summaryNotes", {
+        min: 5,
+        max: 1500,
+      });
+
+      const { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
+      const verification = await verifyEvidenceIntegrity({
+        evidence,
+        logs,
+        latestAnchor,
+        storageDir,
+        fileEncryptionKey,
+        chainHmacKey,
+      });
+      if (!verification.overallValid) {
+        throw new HttpError(
+          409,
+          `Escalation blocked: exhibit failed pre-referral integrity check (${verification.humanSummary})`
+        );
+      }
+
+      const freezeLogId = latestAnchor?.lastLogId || logs[logs.length - 1]?.id || 1;
+      const freezeHash = latestAnchor?.entryHash || logs[logs.length - 1]?.entryHash;
+
+      const digest = buildEscalationDigest({
+        evidenceId: evidence.id,
+        caseId: evidence.caseId,
+        fromOrgId: evidence.organizationId,
+        targetOrgId,
+        enterpriseFreezeHash: freezeHash,
+        requisitionRef,
+        summaryNotes,
+      });
+      const custodianSigned = await signAsOfficer(
+        userRepo,
+        req.user.id,
+        digest,
+        fileEncryptionKey
+      );
+
+      const pending = await escalationRepo.createPending({
+        evidenceId: evidence.id,
+        caseId: evidence.caseId,
+        fromOrgId: evidence.organizationId,
+        targetOrgId,
+        requisitionRef,
+        summaryNotes,
+        enterpriseFreezeLogId: freezeLogId,
+        enterpriseFreezeHash: freezeHash,
+        custodianUserId: req.user.id,
+        custodianSignature: custodianSigned?.signature ?? null,
+      });
+
+      await recordAccess(
+        req,
+        evidence.id,
+        "JUDICIAL_ESCALATION_INITIATED",
+        `Initiated escalation to Law Enforcement (${requisitionRef})`
+      );
+
+      res.status(201).json({ escalation: pending });
+    }
+  );
+
+  // POST /api/evidence/:id/escalate-judicial/countersign
+  // Step 2: General Counsel / Legal Reviewer (`REVIEWER`/`AUDITOR` or `ADMIN`) verifies
+  //         Custodian signature + live integrity, countersigns with Ed25519, locks the
+  //         pre-escalation Enterprise custody timeline, and grants Law Enforcement access.
+  router.post(
+    "/:id/escalate-judicial/countersign",
+    requireRole("ADMIN", "AUDITOR"),
+    async (req, res) => {
+      if (!escalationRepo) {
+        throw new HttpError(503, "Judicial escalation repository unavailable");
+      }
+      const evidence = await findVisibleEvidence(req, req.params.id);
+      if (evidence.organizationId !== req.user.organizationId) {
+        throw new HttpError(
+          403,
+          "Only General Counsel / Admin of the originating organization can countersign escalation"
+        );
+      }
+
+      const pending = await escalationRepo.findLatestForEvidence(evidence.id);
+      if (!pending || pending.status !== "PENDING_COUNSEL_SIGNOFF") {
+        throw new HttpError(
+          400,
+          "No pending Judicial Escalation awaiting General Counsel countersignature"
+        );
+      }
+
+      const digest = buildEscalationDigest({
+        evidenceId: pending.evidenceId,
+        caseId: pending.caseId,
+        fromOrgId: pending.fromOrgId,
+        targetOrgId: pending.targetOrgId,
+        enterpriseFreezeHash: pending.enterpriseFreezeHash,
+        requisitionRef: pending.requisitionRef,
+        summaryNotes: pending.summaryNotes,
+      });
+
+      if (pending.custodianSignature) {
+        const custOk = verifyOfficerSignature(
+          digest,
+          pending.custodianSignature,
+          pending.custodianPublicKeyPem
+        );
+        if (!custOk) {
+          throw new HttpError(
+            409,
+            "Escalation blocked: Enterprise Custodian Ed25519 signature failed verification"
+          );
+        }
+      }
+
+      const { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
+      const verification = await verifyEvidenceIntegrity({
+        evidence,
+        logs,
+        latestAnchor,
+        storageDir,
+        fileEncryptionKey,
+        chainHmacKey,
+      });
+      if (!verification.overallValid) {
+        throw new HttpError(
+          409,
+          `Escalation blocked: exhibit failed integrity check (${verification.humanSummary})`
+        );
+      }
+      if ((latestAnchor?.entryHash || logs[logs.length - 1]?.entryHash) !== pending.enterpriseFreezeHash) {
+        throw new HttpError(
+          409,
+          "Custody chain changed after Custodian initiation; re-initiate escalation on current anchor"
+        );
+      }
+
+      const counselSigned = await signAsOfficer(
+        userRepo,
+        req.user.id,
+        digest,
+        fileEncryptionKey
+      );
+
+      const finalized = await evidenceRepo.finalizeJudicialEscalation({
+        evidenceId: evidence.id,
+        caseId: evidence.caseId,
+        targetOrgId: pending.targetOrgId,
+        userId: req.user.id,
+        details: {
+          mode: "ENTERPRISE_TO_LAW_ENFORCEMENT_HANDOVER",
+          escalationDigest: digest,
+          fromOrgId: pending.fromOrgId,
+          fromOrgName: pending.fromOrgName || evidence.organizationName,
+          targetOrgId: pending.targetOrgId,
+          targetOrgName: pending.targetOrgName,
+          requisitionRef: pending.requisitionRef,
+          summaryNotes: pending.summaryNotes,
+          enterpriseFreezeLogId: pending.enterpriseFreezeLogId,
+          enterpriseFreezeHash: pending.enterpriseFreezeHash,
+          custodianUserId: pending.custodianUserId,
+          custodianName: pending.custodianName,
+          custodianSignature: pending.custodianSignature,
+          counselUserId: req.user.id,
+          counselName: req.user.fullName,
+          counselSignature: counselSigned?.signature ?? null,
+          legalStandards: [
+            "ISO/IEC 27037 Pre-Seizure Continuity",
+            "Cameroon Law No. 2010/012 §§52-59",
+            "Cameroon 2005 Criminal Procedure Code",
+          ],
+        },
+        hmacKey: chainHmacKey,
+        signFn,
+      });
+
+      const escalation = await escalationRepo.markEscalated(pending.id, {
+        counselUserId: req.user.id,
+        counselSignature: counselSigned?.signature ?? null,
+      });
+
+      await recordAccess(
+        req,
+        evidence.id,
+        "JUDICIAL_ESCALATION_FINALIZED",
+        `General Counsel countersigned escalation to ${
+          escalation.targetOrgName || escalation.targetOrgId
+        } (${escalation.requisitionRef}); enterprise timeline frozen`
+      );
+
+      res.json({
+        escalated: true,
+        escalation,
+        ...finalized,
+      });
+    }
+  );
+
+  // GET /api/evidence/:id/law-enforcement-dossier.zip
+  // Generates the Law Enforcement Handover & Transfer Dossier (.zip: raw exhibit + manifest.json
+  // + bilingual EN/FR Pre-Seizure Preservation Dossier PDF).
+  router.get("/:id/law-enforcement-dossier.zip", async (req, res) => {
+    const evidence = await findVisibleEvidence(req, req.params.id);
+    if (evidence.status === "DISPOSED") {
+      throw new HttpError(410, "Exhibit was lawfully disposed under Law No. 2024/017");
+    }
+
+    const { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
+    const verification = await verifyEvidenceIntegrity({
+      evidence,
+      logs,
+      latestAnchor,
+      storageDir,
+      fileEncryptionKey,
+      chainHmacKey,
+    });
+    if (!verification.overallValid) {
+      throw new HttpError(
+        409,
+        `Integrity check failed (${verification.summary}). Handover dossier export blocked.`
+      );
+    }
+
+    const [merkleProof, tsaRecords, allHandovers, judicialEscalation] =
+      await Promise.all([
+        computeMerkleProofFor(evidence.id, evidence.organizationId),
+        tsaRepo ? tsaRepo.listForEvidence(evidence.id) : Promise.resolve([]),
+        handoverRepo
+          ? handoverRepo.list({ organizationId: evidence.organizationId })
+          : Promise.resolve([]),
+        escalationRepo
+          ? escalationRepo.findLatestForEvidence(evidence.id)
+          : Promise.resolve(null),
+      ]);
+    const exhibitHandovers = allHandovers.filter((h) => h.evidenceId === evidence.id);
+    const officerPublicKeys = await collectOfficerPublicKeys(
+      logs,
+      exhibitHandovers,
+      judicialEscalation
+    );
+
+    await recordAccess(
+      req,
+      evidence.id,
+      "EXPORT_LAW_ENFORCEMENT_DOSSIER",
+      "Exported Law Enforcement Handover & Pre-Seizure ISO/IEC 27037 Preservation Dossier (.zip)"
+    );
+
+    const manifest = buildCourtPackageManifest({
       evidence,
       logs,
       latestAnchor,
@@ -612,6 +1147,22 @@ export function evidenceRoutes({
       tsaRecords,
       merkleProof,
       handovers: exhibitHandovers,
+      officerPublicKeys,
+      generatedBy: req.user,
+      packageProfile: "LAW_ENFORCEMENT_HANDOVER_DOSSIER",
+      judicialEscalation,
+    });
+
+    const pdfBuffer = await buildEnterprisePreservationPdf({
+      evidence,
+      logs,
+      latestAnchor,
+      verification,
+      tsaRecords,
+      merkleProof,
+      judicialEscalation,
+      includeEscalationAnnex: true,
+      isLawEnforcementHandover: true,
       generatedBy: req.user,
     });
 
@@ -630,20 +1181,26 @@ export function evidenceRoutes({
       evidence,
       decryptedStream,
       manifest,
-      bilingualPdfBuffer,
+      bilingualPdfBuffer: pdfBuffer,
+      zipFilename: `LawEnforcementHandover_${evidence.id}.zip`,
+      pdfEntryName: `Law_Enforcement_Handover_Dossier_${evidence.id}.pdf`,
     });
   });
 
-  // POST /api/evidence/:id/dispose  (ADMIN ONLY — Law No. 2024/017 Retention & Secure Disposal)
+  // ---------------------------------------------------------------------------
+  // DISPOSAL & RECOVERY
+  // ---------------------------------------------------------------------------
+
+  // POST /api/evidence/:id/dispose (ADMIN ONLY — Law No. 2024/017 Retention & Secure Disposal)
   router.post(
     "/:id/dispose",
     requireRole("ADMIN"),
     async (req, res) => {
-      const evidence = await evidenceRepo.findById(req.params.id);
-      if (!evidence) throw new HttpError(404, "Evidence not found");
+      const evidence = await findVisibleEvidence(req, req.params.id);
       if (evidence.status === "DISPOSED") {
         throw new HttpError(409, "Exhibit has already been securely disposed");
       }
+      assertNotEnterpriseFrozen(evidence, req.user);
 
       const authority = requireString(req.body, "authority", { min: 3, max: 300 });
       const reason = requireString(req.body, "reason", { min: 5, max: 1000 });
@@ -698,13 +1255,12 @@ export function evidenceRoutes({
     }
   );
 
-  // POST /api/evidence/:id/recover-replica (ADMIN ONLY — CISA Recover from verified isolated replica)
+  // POST /api/evidence/:id/recover-replica (ADMIN ONLY)
   router.post(
     "/:id/recover-replica",
     requireRole("ADMIN"),
     async (req, res) => {
-      const evidence = await evidenceRepo.findById(req.params.id);
-      if (!evidence) throw new HttpError(404, "Evidence not found");
+      const evidence = await findVisibleEvidence(req, req.params.id);
       if (evidence.status === "DISPOSED") {
         throw new HttpError(410, "Cannot recover a lawfully disposed exhibit");
       }
@@ -715,7 +1271,10 @@ export function evidenceRoutes({
         );
       }
       if (!evidence.replicaPath) {
-        throw new HttpError(404, "No isolated recovery replica is registered for this exhibit");
+        throw new HttpError(
+          404,
+          "No isolated recovery replica is registered for this exhibit"
+        );
       }
 
       const reason =
@@ -732,7 +1291,6 @@ export function evidenceRoutes({
         chainHmacKey,
       });
 
-      // Under Cameroon Law No. 2010/012 §52, NEVER recover if the PostgreSQL hash chain or Ed25519 signatures were tampered!
       if (
         !preCheck.layers.chain.valid ||
         !preCheck.layers.chain.genesisHashMatch ||
@@ -795,20 +1353,20 @@ export function evidenceRoutes({
     }
   );
 
-  // POST /api/evidence/:id/external-release (CISA Recover/Protect — Turnover to Validated Cameroon Entity)
+  // POST /api/evidence/:id/external-release
   router.post(
     "/:id/external-release",
     requireRole("ADMIN", "INVESTIGATOR"),
     async (req, res) => {
       assertOfficerAccredited(req.user);
-      const evidence = await evidenceRepo.findById(req.params.id);
-      if (!evidence) throw new HttpError(404, "Evidence not found");
+      const evidence = await findVisibleEvidence(req, req.params.id);
       if (evidence.status === "DISPOSED") {
         throw new HttpError(410, "Cannot release a lawfully disposed exhibit");
       }
       if (evidence.compromisedAt) {
         throw new HttpError(409, "Cannot release an unrecoverable quarantined exhibit");
       }
+      assertNotEnterpriseFrozen(evidence, req.user);
       if (evidence.externalHolder) {
         throw new HttpError(
           409,
@@ -878,7 +1436,7 @@ export function evidenceRoutes({
     }
   );
 
-  // POST /api/evidence/:id/reintegrate (CISA Recover — Acceptance Testing & Hash Verification Gate on Return)
+  // POST /api/evidence/:id/reintegrate
   router.post(
     "/:id/reintegrate",
     requireRole("ADMIN", "INVESTIGATOR"),
@@ -887,8 +1445,8 @@ export function evidenceRoutes({
       const tempPath = req.file?.path;
       try {
         assertOfficerAccredited(req.user);
-        const evidence = await evidenceRepo.findById(req.params.id);
-        if (!evidence) throw new HttpError(404, "Evidence not found");
+        const evidence = await findVisibleEvidence(req, req.params.id);
+        assertNotEnterpriseFrozen(evidence, req.user);
         if (!evidence.externalHolder) {
           throw new HttpError(
             400,
@@ -920,6 +1478,7 @@ export function evidenceRoutes({
         if (returnedSha256 !== evidence.sha256.toLowerCase()) {
           if (securityOpsRepo) {
             await securityOpsRepo.upsertAlert({
+              organizationId: req.user.organizationId,
               fingerprint: `EXT_MISMATCH:${evidence.id}:${returnedSha256.slice(0, 16)}`,
               category: "EXTERNAL_REINTEGRATION_FAILURE",
               severity: "CRITICAL",
@@ -989,19 +1548,19 @@ export function evidenceRoutes({
     }
   );
 
-  // POST /api/evidence/:id/decommission (ADMIN ONLY — CISA Recover: formal declaration of unrecoverable chain loss)
+  // POST /api/evidence/:id/decommission
   router.post(
     "/:id/decommission",
     requireRole("ADMIN"),
     async (req, res) => {
-      const evidence = await evidenceRepo.findById(req.params.id);
-      if (!evidence) throw new HttpError(404, "Evidence not found");
+      const evidence = await findVisibleEvidence(req, req.params.id);
       if (evidence.status === "DISPOSED") {
         throw new HttpError(409, "Exhibit is already disposed");
       }
       if (evidence.compromisedAt) {
         throw new HttpError(409, "Exhibit is already declared unrecoverable");
       }
+      assertNotEnterpriseFrozen(evidence, req.user);
 
       const reason = requireString(req.body, "reason", { min: 5, max: 1000 });
       const result = await evidenceRepo.markCompromised({
@@ -1018,12 +1577,16 @@ export function evidenceRoutes({
           category: "COMPROMISED_EXHIBIT",
           severity: "CRITICAL",
           evidenceId: evidence.id,
+          sectorMode: req.user.sectorMode,
+          sectorSubtype: req.user.sectorSubtype,
+          caseScope: evidence.caseScope,
         });
         incident = await securityOpsRepo.createIncident({
+          organizationId: req.user.organizationId,
           evidenceId: evidence.id,
           category: "COMPROMISED_EXHIBIT",
           severity: "CRITICAL",
-          title: `Exhibit ${evidence.id} declared unrecoverable / judicially quarantined`,
+          title: `Exhibit ${evidence.id} declared unrecoverable / quarantined`,
           description: reason,
           reportable: rep.reportable,
           reportingBodies: rep.reportingBodies,
@@ -1036,7 +1599,7 @@ export function evidenceRoutes({
         req,
         evidence.id,
         "DECLARE_UNRECOVERABLE",
-        `Declared unrecoverable / quarantined under 2005 CPC & Law 2010/012: ${reason}`
+        `Declared unrecoverable / quarantined: ${reason}`
       );
 
       res.json({
@@ -1047,10 +1610,9 @@ export function evidenceRoutes({
     }
   );
 
-  // GET /api/evidence/:id/proof-bundle.json -> portable cryptographic court proof + Merkle inclusion proof
+  // GET /api/evidence/:id/proof-bundle.json
   router.get("/:id/proof-bundle.json", async (req, res) => {
-    const evidence = await evidenceRepo.findById(req.params.id);
-    if (!evidence) throw new HttpError(404, "Evidence not found");
+    const evidence = await findVisibleEvidence(req, req.params.id);
 
     const { logs, latestAnchor } = await evidenceRepo.getChainAndAnchor(evidence.id);
     const verification = await verifyEvidenceIntegrity({
@@ -1062,22 +1624,38 @@ export function evidenceRoutes({
       chainHmacKey,
     });
 
-    const [merkleProof, tsaRecords] = await Promise.all([
-      computeMerkleProofFor(evidence.id),
+    const [merkleProof, tsaRecords, judicialEscalation] = await Promise.all([
+      computeMerkleProofFor(evidence.id, req.user.organizationId),
       tsaRepo ? tsaRepo.listForEvidence(evidence.id) : Promise.resolve([]),
+      escalationRepo
+        ? escalationRepo.findLatestForEvidence(evidence.id)
+        : Promise.resolve(null),
     ]);
 
-    await recordAccess(req, evidence.id, "EXPORT_PROOF_BUNDLE", "Exported portable .deccs.json proof bundle");
+    await recordAccess(
+      req,
+      evidence.id,
+      "EXPORT_PROOF_BUNDLE",
+      "Exported portable .deccs.json proof bundle"
+    );
 
     const bundle = {
       schemaVersion: "DECCS-PROOF-1.0",
+      sectorMode: evidence.sectorMode || "JUDICIAL_LAW_ENFORCEMENT",
+      organizationName: evidence.organizationName ?? null,
       standard: "ISO/IEC 27037, Cameroon Law No. 2010/012 & Law No. 2024/017",
       exportedAt: Date.now(),
-      exportedBy: { id: req.user.id, fullName: req.user.fullName, role: req.user.role },
+      exportedBy: {
+        id: req.user.id,
+        fullName: req.user.fullName,
+        role: req.user.role,
+        canonicalRole: req.user.canonicalRole ?? null,
+      },
       evidence: {
         id: evidence.id,
         caseNumber: evidence.caseNumber,
         caseTitle: evidence.caseTitle,
+        caseScope: evidence.caseScope,
         originalFilename: evidence.originalFilename,
         sizeBytes: evidence.sizeBytes,
         sha256: evidence.sha256,
@@ -1094,6 +1672,7 @@ export function evidenceRoutes({
       integrityVerification: verification,
       merkleProof,
       trustedTimestamps: tsaRecords,
+      judicialEscalation,
       latestAnchor,
       verifiedImageForensics: logs
         .filter((l) => l.action === "IMAGE_FORENSICS_EXECUTED")

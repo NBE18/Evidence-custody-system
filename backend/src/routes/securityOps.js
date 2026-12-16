@@ -27,6 +27,7 @@ const RESOLUTION_TYPES = [
 export function securityOpsRoutes({
   securityOpsRepo,
   evidenceRepo,
+  caseRepo = null,
   handoverRepo = null,
   userRepo = null,
   tsaRepo = null,
@@ -42,6 +43,8 @@ export function securityOpsRoutes({
   // GET /api/security/entities -> Identify: Cameroon external judicial/forensic catalog + CISA legal matrix
   router.get("/entities", (req, res) => {
     res.json({
+      sectorMode: req.user.sectorMode,
+      sectorSubtype: req.user.sectorSubtype,
       entities: CAMEROON_EXTERNAL_ENTITIES,
       legalAlignmentMatrix: CAMEROON_CISA_LEGAL_MATRIX,
     });
@@ -57,6 +60,9 @@ export function securityOpsRoutes({
           ? req.body.thresholds
           : undefined;
       const result = await runDetectionAndGapSweep({
+        organizationId: req.user.organizationId,
+        sectorMode: req.user.sectorMode,
+        sectorSubtype: req.user.sectorSubtype,
         evidenceRepo,
         handoverRepo,
         userRepo,
@@ -74,6 +80,9 @@ export function securityOpsRoutes({
   // GET /api/security/compliance-report -> CISA "Audit Your Processes" scorecard grounded in Cameroon law
   router.get("/compliance-report", async (req, res) => {
     const report = await buildProcessComplianceReport({
+      organizationId: req.user.organizationId,
+      sectorMode: req.user.sectorMode,
+      sectorSubtype: req.user.sectorSubtype,
       evidenceRepo,
       handoverRepo,
       userRepo,
@@ -94,7 +103,10 @@ export function securityOpsRoutes({
       throw new HttpError(400, `status must be one of: ${ALERT_STATUSES.join(", ")}`);
     }
     const alerts = securityOpsRepo
-      ? await securityOpsRepo.listAlerts({ status })
+      ? await securityOpsRepo.listAlerts({
+          status,
+          organizationId: req.user.organizationId,
+        })
       : [];
     res.json({ alerts });
   });
@@ -108,9 +120,13 @@ export function securityOpsRoutes({
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) throw new HttpError(404, "Alert not found");
 
+      const existing = await securityOpsRepo.findAlertById(id, {
+        organizationId: req.user.organizationId,
+      });
+      if (!existing) throw new HttpError(404, "Alert not found");
+
       const status = requireOneOf(req.body, "status", ["ACKNOWLEDGED", "CLOSED"]);
       const updated = await securityOpsRepo.updateAlertStatus(id, { status });
-      if (!updated) throw new HttpError(404, "Alert not found");
       res.json({ alert: updated });
     }
   );
@@ -124,11 +140,23 @@ export function securityOpsRoutes({
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) throw new HttpError(404, "Alert not found");
 
-      const alert = await securityOpsRepo.findAlertById(id);
+      const alert = await securityOpsRepo.findAlertById(id, {
+        organizationId: req.user.organizationId,
+      });
       if (!alert) throw new HttpError(404, "Alert not found");
       if (alert.incidentId) {
-        const existing = await securityOpsRepo.findIncidentById(alert.incidentId);
+        const existing = await securityOpsRepo.findIncidentById(alert.incidentId, {
+          organizationId: req.user.organizationId,
+        });
         return res.json({ incident: existing, alreadyEscalated: true });
+      }
+
+      let caseScope = "CRIMINAL_JUDICIAL";
+      if (alert.evidenceId) {
+        const ev = await evidenceRepo.findById(alert.evidenceId, {
+          organizationId: req.user.organizationId,
+        });
+        if (ev?.caseScope) caseScope = ev.caseScope;
       }
 
       const assignedTo = req.body?.assignedTo ? String(req.body.assignedTo) : req.user.id;
@@ -140,14 +168,20 @@ export function securityOpsRoutes({
         category: alert.category,
         severity: alert.severity,
         evidenceId: alert.evidenceId,
+        sectorMode: req.user.sectorMode,
+        sectorSubtype: req.user.sectorSubtype,
+        caseScope,
       });
 
       const incident = await securityOpsRepo.createIncident({
+        organizationId: req.user.organizationId,
         evidenceId: alert.evidenceId,
         category: alert.category,
         severity: alert.severity,
         title: alert.title,
-        description: extraNotes ? `${alert.details}\n\nEscalation Notes: ${extraNotes}` : alert.details,
+        description: extraNotes
+          ? `${alert.details}\n\nEscalation Notes: ${extraNotes}`
+          : alert.details,
         reportable: reportability.reportable,
         reportingBodies: reportability.reportingBodies,
         assignedTo,
@@ -155,7 +189,7 @@ export function securityOpsRoutes({
         sourceAlertId: alert.id,
       });
 
-      res.status(201).json({ incident });
+      res.status(201).json({ incident, reportability });
     }
   );
 
@@ -166,7 +200,10 @@ export function securityOpsRoutes({
       throw new HttpError(400, `status must be one of: ${INCIDENT_STATUSES.join(", ")}`);
     }
     const incidents = securityOpsRepo
-      ? await securityOpsRepo.listIncidents({ status })
+      ? await securityOpsRepo.listIncidents({
+          status,
+          organizationId: req.user.organizationId,
+        })
       : [];
     res.json({ incidents });
   });
@@ -176,7 +213,9 @@ export function securityOpsRoutes({
     if (!securityOpsRepo || !isUuid(req.params.id)) {
       throw new HttpError(404, "Incident not found");
     }
-    const incident = await securityOpsRepo.findIncidentById(req.params.id);
+    const incident = await securityOpsRepo.findIncidentById(req.params.id, {
+      organizationId: req.user.organizationId,
+    });
     if (!incident) throw new HttpError(404, "Incident not found");
     res.json({ incident });
   });
@@ -189,15 +228,27 @@ export function securityOpsRoutes({
       if (!securityOpsRepo) throw new HttpError(503, "Security operations store unavailable");
       const title = requireString(req.body, "title", { min: 4, max: 240 });
       const description = requireString(req.body, "description", { min: 5, max: 2000 });
-      const category = optionalString(req.body, "category", { max: 80 }) || "CHAIN_OR_VAULT_BREACH";
+      const category =
+        optionalString(req.body, "category", { max: 80 }) || "CHAIN_OR_VAULT_BREACH";
       const severity =
         req.body?.severity !== undefined
           ? requireOneOf(req.body, "severity", SEVERITIES)
           : "HIGH";
       const evidenceId = optionalString(req.body, "evidenceId", { max: 40 });
+      let caseScope =
+        optionalString(req.body, "caseScope", { max: 60 }) ||
+        (req.user.sectorMode === "ENTERPRISE_PRIVATE" ? "DATA_BREACH" : "CRIMINAL_JUDICIAL");
       if (evidenceId) {
-        const ev = await evidenceRepo.findById(evidenceId);
+        const ev = await evidenceRepo.findById(evidenceId, {
+          organizationId: req.user.organizationId,
+        });
         if (!ev) throw new HttpError(404, "Referenced exhibit not found");
+        if (!req.body?.caseScope && ev.caseScope) caseScope = ev.caseScope;
+      } else if (req.body?.caseId && caseRepo) {
+        const c = await caseRepo.findById(req.body.caseId, {
+          organizationId: req.user.organizationId,
+        });
+        if (c?.caseScope && !req.body?.caseScope) caseScope = c.caseScope;
       }
       const assignedTo = req.body?.assignedTo ? String(req.body.assignedTo) : req.user.id;
       if (assignedTo && !isUuid(assignedTo)) {
@@ -208,9 +259,13 @@ export function securityOpsRoutes({
         category,
         severity,
         evidenceId,
+        sectorMode: req.user.sectorMode,
+        sectorSubtype: req.user.sectorSubtype,
+        caseScope,
       });
 
       const incident = await securityOpsRepo.createIncident({
+        organizationId: req.user.organizationId,
         evidenceId,
         category,
         severity,
@@ -222,7 +277,7 @@ export function securityOpsRoutes({
         openedBy: req.user.id,
       });
 
-      res.status(201).json({ incident });
+      res.status(201).json({ incident, reportability });
     }
   );
 
@@ -234,7 +289,9 @@ export function securityOpsRoutes({
       if (!securityOpsRepo || !isUuid(req.params.id)) {
         throw new HttpError(404, "Incident not found");
       }
-      const existing = await securityOpsRepo.findIncidentById(req.params.id);
+      const existing = await securityOpsRepo.findIncidentById(req.params.id, {
+        organizationId: req.user.organizationId,
+      });
       if (!existing) throw new HttpError(404, "Incident not found");
 
       const status =
@@ -245,7 +302,9 @@ export function securityOpsRoutes({
         req.body?.resolutionType !== undefined && req.body?.resolutionType !== null
           ? requireOneOf(req.body, "resolutionType", RESOLUTION_TYPES)
           : null;
-      const resolutionNotes = optionalString(req.body, "resolutionNotes", { max: 2000 });
+      const resolutionNotes = optionalString(req.body, "resolutionNotes", {
+        max: 2000,
+      });
       const notes = optionalString(req.body, "notes", { max: 1500 });
 
       let assignedTo = undefined;
@@ -267,7 +326,8 @@ export function securityOpsRoutes({
         resolutionNotes,
         resolvedBy: status === "RESOLVED" ? req.user.id : null,
         actorId: req.user.id,
-        eventType: status === "RESOLVED" ? "INCIDENT_RESOLVED" : "INCIDENT_UPDATED",
+        eventType:
+          status === "RESOLVED" ? "INCIDENT_RESOLVED" : "INCIDENT_UPDATED",
         eventNotes: notes,
       });
 

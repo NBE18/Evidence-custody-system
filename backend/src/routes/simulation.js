@@ -48,7 +48,9 @@ export function simulationRoutes({
 
   // POST /api/simulation/attack/:id  { type: "disk_bitflip" | "db_log_edit" | "db_hash_swap" }
   router.post("/attack/:id", async (req, res) => {
-    const evidence = await evidenceRepo.findById(req.params.id);
+    const evidence = await evidenceRepo.findById(req.params.id, {
+      organizationId: req.user.organizationId,
+    });
     if (!evidence) throw new HttpError(404, "Evidence not found");
 
     const type = req.body?.type;
@@ -145,7 +147,9 @@ export function simulationRoutes({
 
   // POST /api/simulation/restore/:id -> cleanly restores all backups for this exhibit
   router.post("/restore/:id", async (req, res) => {
-    const evidence = await evidenceRepo.findById(req.params.id);
+    const evidence = await evidenceRepo.findById(req.params.id, {
+      organizationId: req.user.organizationId,
+    });
     if (!evidence) throw new HttpError(404, "Evidence not found");
 
     const p = statePaths(evidence.id);

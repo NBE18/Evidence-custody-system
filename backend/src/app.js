@@ -25,6 +25,7 @@ import { simulationRoutes } from "./routes/simulation.js";
 import { analysisRoutes } from "./routes/analysis.js";
 import { forensicsRoutes } from "./routes/forensics.js";
 import { securityOpsRoutes } from "./routes/securityOps.js";
+import { organizationRoutes } from "./routes/organizations.js";
 
 /**
  * Builds the Express app. Repositories are passed in, so tests can use
@@ -33,8 +34,10 @@ import { securityOpsRoutes } from "./routes/securityOps.js";
 export function createApp({
   userRepo,
   caseRepo,
+  organizationRepo = null,
   evidenceRepo = null,
   handoverRepo = null,
+  escalationRepo = null,
   tsaRepo = null,
   accessAuditRepo = null,
   securityOpsRepo = null,
@@ -65,9 +68,14 @@ export function createApp({
 
   app.get("/api/health", (req, res) => res.json({ status: "ok" }));
   app.use(
+    "/api/organizations",
+    organizationRoutes({ organizationRepo, authenticate: auth })
+  );
+  app.use(
     "/api/auth",
     authRoutes({
       userRepo,
+      organizationRepo,
       jwtSecret,
       jwtExpiresIn,
       authenticate: auth,
@@ -90,7 +98,9 @@ export function createApp({
         evidenceRepo,
         caseRepo,
         userRepo,
+        organizationRepo,
         handoverRepo,
+        escalationRepo,
         tsaRepo,
         accessAuditRepo,
         securityOpsRepo,
@@ -105,6 +115,7 @@ export function createApp({
       securityOpsRoutes({
         securityOpsRepo,
         evidenceRepo,
+        caseRepo,
         handoverRepo,
         userRepo,
         tsaRepo,

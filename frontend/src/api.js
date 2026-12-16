@@ -80,6 +80,15 @@ export const api = {
   logout: () => request("/api/auth/logout", { method: "POST" }),
   me: () => request("/api/auth/me"),
 
+  // Multi-Tenant Organizations & Workspaces
+  listOrganizations: (sectorMode = "") =>
+    request(
+      `/api/organizations${sectorMode ? `?sectorMode=${encodeURIComponent(sectorMode)}` : ""}`,
+      { auth: false }
+    ),
+  createOrganization: (payload) =>
+    request("/api/organizations", { method: "POST", body: payload }),
+
   // Public zero-login courtroom verifier
   getPublicMerkleRoot: () => request("/api/public/merkle-root", { auth: false }),
   publicVerifyExhibit: (payload) =>
@@ -138,10 +147,33 @@ export const api = {
       `/api/evidence/${encodeURIComponent(id)}/report.pdf`,
       `ChainOfCustody_${id}.pdf`
     ),
-  downloadCourtPackage: (id) =>
+  downloadCourtPackage: (id, { mode = "auto", includeEscalationAnnex = false } = {}) => {
+    const params = new URLSearchParams();
+    if (mode && mode !== "auto") params.set("mode", mode);
+    if (includeEscalationAnnex) params.set("includeEscalationAnnex", "true");
+    const qs = params.toString();
+    const fallback =
+      mode === "enterprise" ? `CorporatePackage_${id}.zip` : `CourtPackage_${id}.zip`;
+    return downloadAuthenticatedBlob(
+      `/api/evidence/${encodeURIComponent(id)}/court-package.zip${qs ? `?${qs}` : ""}`,
+      fallback
+    );
+  },
+  getJudicialEscalation: (id) =>
+    request(`/api/evidence/${encodeURIComponent(id)}/escalation`),
+  initiateJudicialEscalation: (id, payload) =>
+    request(`/api/evidence/${encodeURIComponent(id)}/escalate-judicial`, {
+      method: "POST",
+      body: payload,
+    }),
+  countersignJudicialEscalation: (id) =>
+    request(`/api/evidence/${encodeURIComponent(id)}/escalate-judicial/countersign`, {
+      method: "POST",
+    }),
+  downloadLawEnforcementDossier: (id) =>
     downloadAuthenticatedBlob(
-      `/api/evidence/${encodeURIComponent(id)}/court-package.zip`,
-      `CourtPackage_${id}.zip`
+      `/api/evidence/${encodeURIComponent(id)}/law-enforcement-dossier.zip`,
+      `LawEnforcementHandover_${id}.zip`
     ),
   disposeEvidence: (id, payload) =>
     request(`/api/evidence/${encodeURIComponent(id)}/dispose`, {

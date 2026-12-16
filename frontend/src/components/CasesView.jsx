@@ -14,15 +14,20 @@ export function CasesView({
   t,
   lang = "en",
   user,
+  sectorTerms,
   cases,
   onCreateCase,
   onChangeStatus,
   onOpenEvidenceForCase,
   onOpenIntakeForCase,
 }) {
+  const isEnterprise = Boolean(sectorTerms?.isEnterprise || user?.sectorMode === "ENTERPRISE_PRIVATE");
   const [filter, setFilter] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [title, setTitle] = useState("");
+  const [caseScope, setCaseScope] = useState(
+    isEnterprise ? "FINANCIAL_MOMO_FRAUD" : "CRIMINAL_JUDICIAL"
+  );
   const [description, setDescription] = useState("");
   const [citedArticles, setCitedArticles] = useState([]);
   const [error, setError] = useState("");
@@ -116,7 +121,12 @@ export function CasesView({
     setError("");
     setSaving(true);
     try {
-      await onCreateCase({ title, description, citedArticles });
+      await onCreateCase({
+        title,
+        description,
+        citedArticles,
+        caseScope: isEnterprise ? caseScope : "CRIMINAL_JUDICIAL",
+      });
       setTitle("");
       setDescription("");
       setCitedArticles([]);
@@ -160,7 +170,7 @@ export function CasesView({
               <tr>
                 <th>Case Number</th>
                 <th>Title &amp; Statutory Qualification</th>
-                <th>Lead Officer</th>
+                <th>{sectorTerms?.leadActorCol || "Lead Officer"}</th>
                 <th>Status</th>
                 <th>Opened</th>
                 <th>Actions</th>
@@ -183,7 +193,17 @@ export function CasesView({
                       {c.caseNumber}
                     </td>
                     <td>
-                      <div style={{ fontWeight: 600 }}>{c.title}</div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <span style={{ fontWeight: 600 }}>{c.title}</span>
+                        {c.caseScope && c.caseScope !== "CRIMINAL_JUDICIAL" && (
+                          <span className="tag">{c.caseScope}</span>
+                        )}
+                        {c.escalatedToOrgId && (
+                          <span className="tag tag-warn">
+                            ESCALATED TO LAW ENFORCEMENT
+                          </span>
+                        )}
+                      </div>
                       {c.description && (
                         <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
                           {c.description}
@@ -276,6 +296,32 @@ export function CasesView({
                     placeholder="e.g. Mobile Money Phishing Ring, Unauthorized Bank Server Access, WhatsApp Blackmail"
                   />
                 </div>
+
+                {isEnterprise && (
+                  <div className="field">
+                    <label htmlFor="case-scope">
+                      Enterprise Governance &amp; Regulatory Scope *
+                    </label>
+                    <select
+                      id="case-scope"
+                      value={caseScope}
+                      onChange={(e) => setCaseScope(e.target.value)}
+                    >
+                      <option value="FINANCIAL_MOMO_FRAUD">
+                        FINANCIAL_MOMO_FRAUD — Banking / Mobile Money Fraud (COBAC &amp; ANIF Readiness)
+                      </option>
+                      <option value="DATA_BREACH">
+                        DATA_BREACH — Personal Data Breach / Cyber Intrusion (Law No. 2024/017 &amp; ANTIC)
+                      </option>
+                      <option value="INTERNAL_CIVIL_HR">
+                        INTERNAL_CIVIL_HR — Internal Civil / HR / Contract Dispute (General Counsel Legal Hold Only)
+                      </option>
+                      <option value="REGULATORY_REQUISITION">
+                        REGULATORY_REQUISITION — Judicial / Statutory Requisition Preservation
+                      </option>
+                    </select>
+                  </div>
+                )}
 
                 {/* Collapsible Cameroon Law Legal Recognition Assistant */}
                 {(suggesting || suggestion) && (

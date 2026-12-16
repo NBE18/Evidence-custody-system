@@ -2,8 +2,10 @@ import { loadConfig } from "./config.js";
 import { createPool } from "./db/pool.js";
 import { createUserRepo } from "./repositories/userRepo.js";
 import { createCaseRepo } from "./repositories/caseRepo.js";
+import { createOrganizationRepo } from "./repositories/organizationRepo.js";
 import { createEvidenceRepo } from "./repositories/evidenceRepo.js";
 import { createHandoverRepo } from "./repositories/handoverRepo.js";
+import { createEscalationRepo } from "./repositories/escalationRepo.js";
 import { createTsaRepo } from "./repositories/tsaRepo.js";
 import { createAccessAuditRepo } from "./repositories/accessAuditRepo.js";
 import { createSecurityOpsRepo } from "./repositories/securityOpsRepo.js";
@@ -20,8 +22,10 @@ const adminPool = config.databaseUrl.startsWith("pglite://")
 const app = createApp({
   userRepo: createUserRepo(pool, { masterKey: config.fileEncryptionKey }),
   caseRepo: createCaseRepo(pool),
+  organizationRepo: createOrganizationRepo(pool),
   evidenceRepo: createEvidenceRepo(pool),
   handoverRepo: createHandoverRepo(pool),
+  escalationRepo: createEscalationRepo(pool),
   tsaRepo: createTsaRepo(pool),
   accessAuditRepo: createAccessAuditRepo(pool),
   securityOpsRepo: createSecurityOpsRepo(pool),

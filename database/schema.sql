@@ -3,12 +3,58 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- ---------------------------------------------------------------
+-- Multi-Sector Organizations / Tenant Workspaces
+-- ---------------------------------------------------------------
+CREATE TYPE sector_mode AS ENUM ('JUDICIAL_LAW_ENFORCEMENT', 'ENTERPRISE_PRIVATE');
+
+CREATE TYPE sector_subtype AS ENUM (
+    'POLICE_GENDARMERIE',
+    'JUDICIARY_MAGISTRACY',
+    'ANTIC_CIRT',
+    'BANKING_FINTECH',
+    'TELECOM_ISP',
+    'CORPORATE_SOC',
+    'LAW_FIRM'
+);
+
+CREATE TABLE organizations (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug           TEXT           NOT NULL UNIQUE,
+    name           TEXT           NOT NULL,
+    sector_mode    sector_mode    NOT NULL,
+    sector_subtype sector_subtype NOT NULL,
+    reg_number     TEXT,
+    created_at     TIMESTAMPTZ    NOT NULL DEFAULT now()
+);
+
+INSERT INTO organizations (id, slug, name, sector_mode, sector_subtype, reg_number)
+VALUES
+  (
+    '00000000-0000-4000-8000-000000000001',
+    'cameroon-judicial-cyber',
+    'Cameroon Judicial Cybercrime Division (DGSN / PJ)',
+    'JUDICIAL_LAW_ENFORCEMENT',
+    'POLICE_GENDARMERIE',
+    'MINJUSTICE-DGSN-CM-001'
+  ),
+  (
+    '00000000-0000-4000-8000-000000000002',
+    'cameroon-fintech-bank-soc',
+    'Union FinTech & Commercial Bank Cameroon — DFIR SOC',
+    'ENTERPRISE_PRIVATE',
+    'BANKING_FINTECH',
+    'COBAC-RCCM-CM-DLA-2026-B41'
+  )
+ON CONFLICT (slug) DO NOTHING;
+
+-- ---------------------------------------------------------------
 -- Users and roles
 -- ---------------------------------------------------------------
 CREATE TYPE user_role AS ENUM ('ADMIN', 'INVESTIGATOR', 'ANALYST', 'AUDITOR');
 
 CREATE TABLE users (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID        NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'::uuid REFERENCES organizations(id),
     full_name       TEXT        NOT NULL,
     email           TEXT        NOT NULL UNIQUE,
     password_hash   TEXT        NOT NULL,
@@ -30,15 +76,21 @@ CREATE TYPE case_status AS ENUM ('OPEN', 'CLOSED', 'ARCHIVED');
 CREATE SEQUENCE case_number_seq;
 
 CREATE TABLE cases (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    case_number     TEXT        NOT NULL UNIQUE,       -- e.g. CASE-2026-0001
-    title           TEXT        NOT NULL,
-    description     TEXT,
-    cited_articles  JSONB       NOT NULL DEFAULT '[]'::jsonb,
-    status          case_status NOT NULL DEFAULT 'OPEN',
-    created_by      UUID        NOT NULL REFERENCES users(id),
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+    id                   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id      UUID        NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'::uuid REFERENCES organizations(id),
+    case_number          TEXT        NOT NULL UNIQUE,       -- e.g. CASE-2026-0001
+    title                TEXT        NOT NULL,
+    description          TEXT,
+    case_scope           TEXT        NOT NULL DEFAULT 'CRIMINAL_JUDICIAL', -- CRIMINAL_JUDICIAL | DATA_BREACH | FINANCIAL_MOMO_FRAUD | INTERNAL_CIVIL_HR | REGULATORY_REQUISITION
+    cited_articles       JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    status               case_status NOT NULL DEFAULT 'OPEN',
+    escalated_to_org_id  UUID        REFERENCES organizations(id),
+    enterprise_frozen_at BIGINT,
+    created_by           UUID        NOT NULL REFERENCES users(id),
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE INDEX idx_cases_org ON cases (organization_id, created_at DESC);
 
 -- ---------------------------------------------------------------
 -- Evidence items
@@ -48,8 +100,9 @@ CREATE TYPE evidence_status AS ENUM ('IN_CUSTODY', 'IN_ANALYSIS', 'RELEASED', 'D
 CREATE SEQUENCE evidence_number_seq;
 
 CREATE TABLE evidence (
-    id                 TEXT PRIMARY KEY,               -- e.g. EV-2026-0001
-    case_id            UUID        NOT NULL REFERENCES cases(id),
+    id                   TEXT PRIMARY KEY,               -- e.g. EV-2026-0001
+    organization_id      UUID        NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'::uuid REFERENCES organizations(id),
+    case_id              UUID        NOT NULL REFERENCES cases(id),
     description        TEXT        NOT NULL,
     original_filename  TEXT        NOT NULL,
     mime_type          TEXT        NOT NULL DEFAULT 'application/octet-stream',
@@ -75,9 +128,13 @@ CREATE TABLE evidence (
     seal_number        TEXT,                           -- Physical tamper-evident seal (scellé) serial number
     replica_path       TEXT,                           -- Relative path of verified redundant replica (recovery)
     external_holder    TEXT,                           -- Validated external entity currently holding the exhibit
-    compromised_at     BIGINT,                         -- Unix ms when chain was formally declared unrecoverable
-    compromised_reason TEXT
+    compromised_at       BIGINT,                         -- Unix ms when chain was formally declared unrecoverable
+    compromised_reason   TEXT,
+    escalated_to_org_id  UUID        REFERENCES organizations(id),
+    enterprise_frozen_at BIGINT                          -- Unix ms when pre-seizure corporate custody timeline froze
 );
+
+CREATE INDEX idx_evidence_org ON evidence (organization_id, collected_at DESC);
 
 -- ---------------------------------------------------------------
 -- Custody log (hash chain) - the heart of the system
@@ -93,7 +150,7 @@ CREATE TYPE custody_action AS ENUM (
     'COLLECTED', 'TRANSFERRED', 'ACCESSED', 'ANALYZED',
     'EXPORTED', 'VERIFIED', 'STATUS_CHANGED', 'ANALYSIS_EXECUTED',
     'IMAGE_FORENSICS_EXECUTED', 'DISPOSED', 'RELEASED_EXTERNAL', 'REINTEGRATED',
-    'RECOVERED'
+    'RECOVERED', 'JUDICIAL_ESCALATION'
 );
 
 CREATE TABLE custody_log (
@@ -141,6 +198,7 @@ CREATE TYPE handover_status AS ENUM ('PENDING', 'ACCEPTED', 'REJECTED', 'CANCELL
 
 CREATE TABLE custody_handovers (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id     UUID            NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'::uuid REFERENCES organizations(id),
     evidence_id         TEXT            NOT NULL REFERENCES evidence(id),
     from_user_id        UUID            NOT NULL REFERENCES users(id),
     to_user_id          UUID            NOT NULL REFERENCES users(id),
@@ -183,8 +241,9 @@ CREATE TRIGGER trusted_timestamps_no_update
 -- Records every read, inspect, verify, download, export, and scan.
 -- ---------------------------------------------------------------
 CREATE TABLE access_audit_log (
-    id           BIGSERIAL PRIMARY KEY,
-    evidence_id  TEXT        REFERENCES evidence(id),
+    id              BIGSERIAL PRIMARY KEY,
+    organization_id UUID        NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'::uuid REFERENCES organizations(id),
+    evidence_id     TEXT        REFERENCES evidence(id),
     user_id      UUID        REFERENCES users(id),
     user_role    TEXT        NOT NULL,
     action       TEXT        NOT NULL,
@@ -205,8 +264,9 @@ CREATE TRIGGER access_audit_log_no_update
 -- Continuous monitoring alerts (Detect) and incident register (Respond)
 -- ---------------------------------------------------------------
 CREATE TABLE security_alerts (
-    id           BIGSERIAL PRIMARY KEY,
-    fingerprint  TEXT        NOT NULL,
+    id              BIGSERIAL PRIMARY KEY,
+    organization_id UUID        NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'::uuid REFERENCES organizations(id),
+    fingerprint     TEXT        NOT NULL,
     category     TEXT        NOT NULL,
     severity     TEXT        NOT NULL,        -- LOW | MEDIUM | HIGH | CRITICAL
     evidence_id  TEXT        REFERENCES evidence(id),
@@ -228,6 +288,7 @@ CREATE SEQUENCE incident_number_seq;
 
 CREATE TABLE security_incidents (
     id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id  UUID        NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'::uuid REFERENCES organizations(id),
     incident_code    TEXT        NOT NULL UNIQUE,   -- e.g. INC-2026-0001
     evidence_id      TEXT        REFERENCES evidence(id),
     category         TEXT        NOT NULL,
@@ -266,6 +327,30 @@ CREATE TRIGGER incident_events_no_update
     FOR EACH ROW EXECUTE FUNCTION block_log_changes();
 
 -- ---------------------------------------------------------------
+-- Enterprise-to-Law-Enforcement Judicial Escalations
+-- ---------------------------------------------------------------
+CREATE TABLE judicial_escalations (
+    id                       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    evidence_id              TEXT        NOT NULL REFERENCES evidence(id),
+    case_id                  UUID        NOT NULL REFERENCES cases(id),
+    from_org_id              UUID        NOT NULL REFERENCES organizations(id),
+    target_org_id            UUID        NOT NULL REFERENCES organizations(id),
+    requisition_ref          TEXT        NOT NULL,
+    summary_notes            TEXT        NOT NULL,
+    enterprise_freeze_log_id BIGINT      NOT NULL,
+    enterprise_freeze_hash   CHAR(64)    NOT NULL,
+    custodian_user_id        UUID        NOT NULL REFERENCES users(id),
+    custodian_signature      TEXT,
+    counsel_user_id          UUID        REFERENCES users(id),
+    counsel_signature        TEXT,
+    status                   TEXT        NOT NULL DEFAULT 'PENDING_COUNSEL_SIGNOFF', -- PENDING_COUNSEL_SIGNOFF | ESCALATED
+    created_at               BIGINT      NOT NULL,
+    escalated_at             BIGINT
+);
+
+CREATE INDEX idx_judicial_escalations_ev ON judicial_escalations (evidence_id, created_at DESC);
+
+-- ---------------------------------------------------------------
 -- Application database user: may read and insert, never edit/delete
 -- append-only audit tables.
 -- ---------------------------------------------------------------
@@ -277,7 +362,7 @@ BEGIN
 END
 $$;
 
-GRANT SELECT, INSERT, UPDATE ON users, cases, evidence, custody_handovers, security_alerts, security_incidents TO custody_app;
+GRANT SELECT, INSERT, UPDATE ON organizations, users, cases, evidence, custody_handovers, security_alerts, security_incidents, judicial_escalations TO custody_app;
 GRANT SELECT, INSERT ON custody_log, chain_anchors, trusted_timestamps, access_audit_log, incident_events TO custody_app;
 REVOKE UPDATE, DELETE, TRUNCATE ON custody_log, chain_anchors, trusted_timestamps, access_audit_log, incident_events FROM custody_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO custody_app;

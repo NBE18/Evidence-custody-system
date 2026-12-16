@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { HttpError, ROLES, requireRole } from "../middleware/auth.js";
+import { HttpError, requireRole } from "../middleware/auth.js";
 import { hashPassword, MIN_PASSWORD_LENGTH } from "../services/passwords.js";
 import {
   isUuid,
@@ -9,6 +9,16 @@ import {
   requirePassword,
   requireString,
 } from "../validation.js";
+import { normalizeToDbRole } from "../services/sectorRoleService.js";
+
+const ACCEPTED_ROLE_INPUTS = [
+  "ADMIN",
+  "INVESTIGATOR",
+  "ACQUIRER",
+  "ANALYST",
+  "AUDITOR",
+  "REVIEWER",
+];
 
 function parseOptionalTimestamp(raw, fieldName) {
   if (raw === undefined) return undefined;
@@ -21,15 +31,15 @@ function parseOptionalTimestamp(raw, fieldName) {
   return num;
 }
 
-// User management (Admin) + active accredited custodian lookup for transfers.
+// User management (Tenant Admin) + active accredited custodian lookup scoped to caller's organization.
 export function userRoutes({ userRepo, authenticate }) {
   const router = Router();
   router.use(authenticate);
 
-  // GET /api/users/custodians - lists active, non-expired accredited non-auditor users
+  // GET /api/users/custodians - lists active, non-expired accredited non-reviewer custodians in caller's org
   router.get("/custodians", async (req, res) => {
     const now = Date.now();
-    const all = await userRepo.list();
+    const all = await userRepo.list({ organizationId: req.user.organizationId });
     const custodians = all
       .filter(
         (u) =>
@@ -37,10 +47,12 @@ export function userRoutes({ userRepo, authenticate }) {
           u.role !== "AUDITOR" &&
           (!u.accreditationExpiresAt || Number(u.accreditationExpiresAt) >= now)
       )
-      .map(({ id, fullName, role, accreditationRef }) => ({
+      .map(({ id, fullName, role, canonicalRole, roleLabels, accreditationRef }) => ({
         id,
         fullName,
         role,
+        canonicalRole,
+        roleLabels,
         accreditationRef: accreditationRef ?? null,
       }));
     res.json({ custodians });
@@ -50,7 +62,9 @@ export function userRoutes({ userRepo, authenticate }) {
 
   // GET /api/users
   router.get("/", async (req, res) => {
-    res.json({ users: await userRepo.list() });
+    res.json({
+      users: await userRepo.list({ organizationId: req.user.organizationId }),
+    });
   });
 
   // POST /api/users  { fullName, email, password, role, accreditationRef?, accreditationExpiresAt? }
@@ -61,7 +75,8 @@ export function userRoutes({ userRepo, authenticate }) {
       min: MIN_PASSWORD_LENGTH,
       maxBytes: 72,
     });
-    const role = requireOneOf(req.body, "role", ROLES);
+    const rawRole = requireOneOf(req.body, "role", ACCEPTED_ROLE_INPUTS);
+    const role = normalizeToDbRole(rawRole);
     const accreditationRef = optionalString(req.body, "accreditationRef", {
       max: 140,
     });
@@ -80,6 +95,7 @@ export function userRoutes({ userRepo, authenticate }) {
       email,
       passwordHash: await hashPassword(password),
       role,
+      organizationId: req.user.organizationId,
       accreditationRef,
       accreditationExpiresAt,
     });
@@ -91,9 +107,15 @@ export function userRoutes({ userRepo, authenticate }) {
     const { id } = req.params;
     if (!isUuid(id)) throw new HttpError(404, "User not found");
 
+    const target = await userRepo.findById(id);
+    if (!target || target.organizationId !== req.user.organizationId) {
+      throw new HttpError(404, "User not found");
+    }
+
     const changes = {};
     if (req.body?.role !== undefined) {
-      changes.role = requireOneOf(req.body, "role", ROLES);
+      const rawRole = requireOneOf(req.body, "role", ACCEPTED_ROLE_INPUTS);
+      changes.role = normalizeToDbRole(rawRole);
     }
     if (req.body?.isActive !== undefined) {
       if (typeof req.body.isActive !== "boolean") {
@@ -119,7 +141,6 @@ export function userRoutes({ userRepo, authenticate }) {
       );
     }
 
-    // Stop an admin from locking themselves out.
     if (
       id === req.user.id &&
       (changes.isActive === false || (changes.role && changes.role !== "ADMIN"))

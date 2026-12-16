@@ -1,4 +1,5 @@
 import { Plus, FileText } from "lucide-react";
+import { formatRoleLabel } from "../i18n.js";
 
 function formatSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
@@ -8,7 +9,9 @@ function formatSize(bytes) {
 
 export function EvidenceView({
   t,
+  lang = "en",
   user,
+  sectorTerms,
   cases,
   evidenceList,
   selectedCaseId,
@@ -57,7 +60,7 @@ export function EvidenceView({
               <th>Case</th>
               <th>Original File</th>
               <th>SHA-256 Digest</th>
-              <th>Custodian</th>
+              <th>{sectorTerms?.custodianCol || "Custodian"}</th>
               <th>Status</th>
               <th>Actions</th>
             </tr>
@@ -81,6 +84,15 @@ export function EvidenceView({
                     <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
                       {formatSize(ev.sizeBytes)} · {ev.collectionPlace}
                     </div>
+                    {ev.organizationId &&
+                      user.organizationId &&
+                      ev.organizationId !== user.organizationId && (
+                        <div style={{ marginTop: 4 }}>
+                          <span className="tag tag-ok">
+                            ESCALATED FROM {ev.organizationName || "ENTERPRISE SOC"}
+                          </span>
+                        </div>
+                      )}
                   </td>
                   <td className="mono" title={ev.sha256}>
                     {ev.sha256.slice(0, 14)}…{ev.sha256.slice(-8)}
@@ -88,11 +100,20 @@ export function EvidenceView({
                   <td>
                     <div>{ev.currentHolderName}</div>
                     <div className="mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-                      {ev.currentHolderRole}
+                      {formatRoleLabel(
+                        ev.currentHolderRole,
+                        ev.sectorMode || user.sectorMode,
+                        lang
+                      )}
                     </div>
                   </td>
                   <td>
-                    <span className="tag">{ev.status}</span>
+                    <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                      <span className="tag">{ev.status}</span>
+                      {ev.enterpriseFrozenAt && (
+                        <span className="tag tag-warn">FROZEN · ESCALATED</span>
+                      )}
+                    </div>
                   </td>
                   <td>
                     <div style={{ display: "flex", gap: 6 }}>
@@ -104,7 +125,7 @@ export function EvidenceView({
                       </button>
                       <button
                         className="btn btn-secondary btn-sm"
-                        title={t.exportPdfBtn}
+                        title={sectorTerms?.exportPdfBtn || t.exportPdfBtn}
                         onClick={() => onDownloadPdf(ev.id)}
                       >
                         <FileText size={13} /> PDF

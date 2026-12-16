@@ -11,16 +11,28 @@ import {
   MIN_PASSWORD_LENGTH,
 } from "../services/passwords.js";
 import {
+  isUuid,
   requireEmail,
   requireOneOf,
   requirePassword,
   requireString,
 } from "../validation.js";
+import {
+  DEFAULT_JUDICIAL_ORG_ID,
+  normalizeToDbRole,
+} from "../services/sectorRoleService.js";
 
-const SELF_SIGNUP_ROLES = ["INVESTIGATOR", "ANALYST", "AUDITOR"];
+const SELF_SIGNUP_ROLES = [
+  "INVESTIGATOR",
+  "ACQUIRER",
+  "ANALYST",
+  "AUDITOR",
+  "REVIEWER",
+];
 
 export function authRoutes({
   userRepo,
+  organizationRepo = null,
   jwtSecret,
   jwtExpiresIn,
   authenticate,
@@ -55,10 +67,43 @@ export function authRoutes({
     );
   }
 
-  async function logAuthEvent(req, { userId = null, userRole = "ANONYMOUS", action, reason }) {
+  async function resolveRequestedOrgId(body) {
+    if (!body?.organizationId && !body?.organizationSlug) {
+      return DEFAULT_JUDICIAL_ORG_ID;
+    }
+    if (body?.organizationId) {
+      if (!isUuid(body.organizationId)) {
+        throw new HttpError(400, "organizationId must be a valid UUID");
+      }
+      if (organizationRepo) {
+        const found = await organizationRepo.findById(body.organizationId);
+        if (!found) throw new HttpError(404, "Organization not found");
+        return found.id;
+      }
+      return body.organizationId;
+    }
+    if (organizationRepo && body?.organizationSlug) {
+      const found = await organizationRepo.findBySlug(body.organizationSlug);
+      if (!found) throw new HttpError(404, "Organization not found");
+      return found.id;
+    }
+    return DEFAULT_JUDICIAL_ORG_ID;
+  }
+
+  async function logAuthEvent(
+    req,
+    {
+      organizationId = DEFAULT_JUDICIAL_ORG_ID,
+      userId = null,
+      userRole = "ANONYMOUS",
+      action,
+      reason,
+    }
+  ) {
     if (!accessAuditRepo) return;
     try {
       await accessAuditRepo.logAccess({
+        organizationId,
         evidenceId: null,
         userId,
         userRole,
@@ -108,6 +153,7 @@ export function authRoutes({
     if (!user || !ok || !user.isActive) {
       accountLockout?.recordFailure(email);
       await logAuthEvent(req, {
+        organizationId: user?.organizationId || DEFAULT_JUDICIAL_ORG_ID,
         userId: user?.id ?? null,
         userRole: user?.role ?? "ANONYMOUS",
         action: "AUTH_LOGIN_FAILED",
@@ -123,6 +169,7 @@ export function authRoutes({
     accountLockout?.clear(email);
     const { passwordHash, ...publicUser } = user;
     await logAuthEvent(req, {
+      organizationId: publicUser.organizationId,
       userId: publicUser.id,
       userRole: publicUser.role,
       action: "AUTH_LOGIN_SUCCESS",
@@ -141,10 +188,12 @@ export function authRoutes({
       maxBytes: 72,
       enforceComplexity: true,
     });
-    const role =
+    const rawRole =
       req.body?.role !== undefined
         ? requireOneOf(req.body, "role", SELF_SIGNUP_ROLES)
         : "INVESTIGATOR";
+    const role = normalizeToDbRole(rawRole);
+    const organizationId = await resolveRequestedOrgId(req.body);
 
     if (await userRepo.findByEmailWithPassword(email)) {
       throw new HttpError(409, "An account with this email already exists");
@@ -155,9 +204,11 @@ export function authRoutes({
       email,
       passwordHash: await hashPassword(password),
       role,
+      organizationId,
     });
 
     await logAuthEvent(req, {
+      organizationId: user.organizationId,
       userId: user.id,
       userRole: user.role,
       action: "AUTH_REGISTER",
@@ -248,16 +299,19 @@ export function authRoutes({
       user = publicUser;
     } else {
       // Auto-provision new officer account on first verified SSO (non-admin role)
+      const organizationId = await resolveRequestedOrgId(req.body);
       const randomSecret = crypto.randomBytes(32).toString("hex");
       user = await userRepo.create({
         fullName: profile.fullName,
         email: profile.email,
         passwordHash: await hashPassword(randomSecret),
         role: "INVESTIGATOR",
+        organizationId,
       });
     }
 
     await logAuthEvent(req, {
+      organizationId: user.organizationId,
       userId: user.id,
       userRole: user.role,
       action: "AUTH_GOOGLE_LOGIN",
@@ -273,6 +327,7 @@ export function authRoutes({
       revocationStore.revoke(req.authToken.jti, req.authToken.exp);
     }
     await logAuthEvent(req, {
+      organizationId: req.user.organizationId,
       userId: req.user.id,
       userRole: req.user.role,
       action: "AUTH_LOGOUT",

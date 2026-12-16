@@ -29,6 +29,7 @@ export function forensicsRoutes({
     if (!accessAuditRepo) return;
     try {
       await accessAuditRepo.logAccess({
+        organizationId: req.user.organizationId,
         evidenceId,
         userId: req.user.id,
         userRole: req.user.role,
@@ -44,7 +45,9 @@ export function forensicsRoutes({
 
   async function loadContext(evidenceId, user = null) {
     if (user) assertOfficerAccredited(user);
-    const evidence = await evidenceRepo.findById(evidenceId);
+    const evidence = await evidenceRepo.findById(evidenceId, {
+      organizationId: user?.organizationId ?? null,
+    });
     if (!evidence) throw new HttpError(404, "Exhibit not found");
     if (evidence.status === "DISPOSED") {
       throw new HttpError(410, "Cannot inspect a lawfully disposed exhibit");
@@ -125,6 +128,15 @@ export function forensicsRoutes({
           : {};
 
       const ctx = await loadContext(evidenceId, req.user);
+      if (
+        ctx.evidence.enterpriseFrozenAt &&
+        ctx.evidence.organizationId === req.user.organizationId
+      ) {
+        throw new HttpError(
+          409,
+          "Enterprise custody timeline is frozen following formal Judicial Escalation"
+        );
+      }
       const integrity = await verifyEvidenceIntegrity(ctx);
       if (!integrity.overallValid) {
         throw new HttpError(

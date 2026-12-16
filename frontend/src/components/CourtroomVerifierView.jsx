@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Upload, Search, ArrowLeft } from "lucide-react";
+import { Upload, Search, ArrowLeft, PackageCheck, Scale } from "lucide-react";
 import { api } from "../api.js";
 
 async function sha256FileInBrowser(file) {
@@ -10,14 +10,43 @@ async function sha256FileInBrowser(file) {
     .join("");
 }
 
-export function CourtroomVerifierView({ t, standalone = false, onBackToLogin }) {
+export function CourtroomVerifierView({
+  t,
+  lang = "en",
+  user = null,
+  sectorTerms = null,
+  standalone = false,
+  onBackToLogin,
+}) {
   const [evidenceId, setEvidenceId] = useState("EV-2026-0001");
   const [sha256, setSha256] = useState("");
   const [droppedFileName, setDroppedFileName] = useState("");
   const [hashingFile, setHashingFile] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [includeAnnex, setIncludeAnnex] = useState(true);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
+
+  async function handleExportPackage(mode) {
+    if (!result?.exhibit?.id) return;
+    setError("");
+    setExporting(true);
+    try {
+      if (mode === "law-enforcement-dossier") {
+        await api.downloadLawEnforcementDossier(result.exhibit.id);
+      } else {
+        await api.downloadCourtPackage(result.exhibit.id, {
+          mode,
+          includeEscalationAnnex: mode === "enterprise" ? includeAnnex : false,
+        });
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setExporting(false);
+    }
+  }
 
   async function handleFileSelect(file) {
     if (!file) return;
@@ -193,6 +222,27 @@ export function CourtroomVerifierView({ t, standalone = false, onBackToLogin }) 
                     <strong>
                       {result.exhibit.id} ({result.exhibit.caseNumber})
                     </strong>
+                    <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
+                      <span
+                        className={`tag ${
+                          result.exhibit.sectorMode === "ENTERPRISE_PRIVATE"
+                            ? "tag-warn"
+                            : "tag-ok"
+                        }`}
+                      >
+                        {result.exhibit.sectorMode === "ENTERPRISE_PRIVATE"
+                          ? "ENTERPRISE CUSTODY"
+                          : "JUDICIAL CUSTODY"}
+                      </span>
+                      {result.exhibit.organizationName && (
+                        <span className="tag">{result.exhibit.organizationName}</span>
+                      )}
+                      {result.exhibit.judicialEscalated && (
+                        <span className="tag tag-ok">
+                          PRE-SEIZURE ESCALATED TO LAW ENFORCEMENT
+                        </span>
+                      )}
+                    </div>
                     {result.exhibit.caseCitedArticles?.length > 0 && (
                       <div className="citation-chip-row" style={{ marginTop: 4 }}>
                         {result.exhibit.caseCitedArticles.map((a, i) => (
@@ -221,7 +271,7 @@ export function CourtroomVerifierView({ t, standalone = false, onBackToLogin }) 
                   </div>
                 </div>
 
-                <div className="digest-block" style={{ marginBottom: 0 }}>
+                <div className="digest-block" style={{ marginBottom: !standalone && user ? 16 : 0 }}>
                   <div className="digest-block-head">Cryptographic Proof &amp; Merkle Inclusion</div>
                   <div className="digest-row">
                     <span className="digest-label">Sealed SHA-256</span>
@@ -254,6 +304,81 @@ export function CourtroomVerifierView({ t, standalone = false, onBackToLogin }) 
                     </span>
                   </div>
                 </div>
+
+                {!standalone && user && result.verdict === "VERIFIED_AUTHENTIC" && (
+                  <div className="inline-drawer" style={{ marginBottom: 0 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: 10,
+                      }}
+                    >
+                      <div>
+                        <strong style={{ fontSize: 13 }}>
+                          {lang === "fr"
+                            ? "Exportation Bilingue (EN / FR) Certifiée"
+                            : "Dual-Mode Bilingual Evidentiary Exports (EN / FR)"}
+                        </strong>
+                        <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
+                          {sectorTerms?.isEnterprise
+                            ? "Enterprise Mode: Digital Preservation Certificate (Certificat de Conservation Numérique) & Internal Audit Ledger"
+                            : "Judicial Mode: Common Law Affidavit (EN) & Civil Law Procès-Verbal Annex (FR)"}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        {sectorTerms?.isEnterprise ? (
+                          <>
+                            <label
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 5,
+                                fontSize: 12,
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={includeAnnex}
+                                onChange={(e) => setIncludeAnnex(e.target.checked)}
+                              />
+                              Include Judicial Escalation Annex
+                            </label>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={exporting}
+                              onClick={() => handleExportPackage("enterprise")}
+                            >
+                              <PackageCheck size={13} /> Corporate Evidentiary Package (.zip)
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={exporting}
+                            onClick={() => handleExportPackage("judicial")}
+                          >
+                            <PackageCheck size={13} /> Judicial Court Package (.zip)
+                          </button>
+                        )}
+                        {result.exhibit.judicialEscalated && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={exporting}
+                            onClick={() => handleExportPackage("law-enforcement-dossier")}
+                          >
+                            <Scale size={13} /> Law Enforcement Handover Dossier (.zip)
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </div>

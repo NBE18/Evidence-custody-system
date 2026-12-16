@@ -27,11 +27,12 @@ export function auditRoutes({
     return buildMerkleTree(leaves);
   }
 
-  // GET /api/audit/overview -> scans every evidence item's disk vault + hash chain + Ed25519 signatures
+  // GET /api/audit/overview -> scans every evidence item in caller's workspace (or escalated to it)
   router.get("/overview", async (req, res) => {
+    const orgId = req.user.organizationId;
     const [cases, evidenceList, latestMerkleTimestamp] = await Promise.all([
-      caseRepo.list(),
-      evidenceRepo.list(),
+      caseRepo.list({ organizationId: orgId }),
+      evidenceRepo.list({ organizationId: orgId }),
       tsaRepo ? tsaRepo.latestMerkleTimestamp() : Promise.resolve(null),
     ]);
 
@@ -99,7 +100,9 @@ export function auditRoutes({
     "/timestamp-merkle",
     requireRole("ADMIN", "INVESTIGATOR", "AUDITOR"),
     async (req, res) => {
-      const evidenceList = await evidenceRepo.list();
+      const evidenceList = await evidenceRepo.list({
+        organizationId: req.user.organizationId,
+      });
       const merkleTree = await computeGlobalMerkleRoot(evidenceList);
       const stamped = await requestTrustedTimestamp({
         digestSha256: merkleTree.root,
@@ -134,7 +137,11 @@ export function auditRoutes({
       const evidenceId = req.query.evidenceId ? String(req.query.evidenceId) : null;
       const limit = req.query.limit ? Number(req.query.limit) : 100;
       const logs = accessAuditRepo
-        ? await accessAuditRepo.list({ evidenceId, limit })
+        ? await accessAuditRepo.list({
+            evidenceId,
+            organizationId: req.user.organizationId,
+            limit,
+          })
         : [];
       res.json({ logs });
     }

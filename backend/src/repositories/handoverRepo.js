@@ -1,7 +1,8 @@
 import crypto from "crypto";
+import { DEFAULT_JUDICIAL_ORG_ID } from "../services/sectorRoleService.js";
 
 const HANDOVER_FIELDS = `
-  h.id, h.evidence_id, e.original_filename, e.case_id, c.case_number,
+  h.id, h.organization_id, h.evidence_id, e.original_filename, e.case_id, c.case_number,
   h.from_user_id, fu.full_name AS from_user_name, fu.role AS from_user_role,
   fu.public_key_pem AS from_user_public_key_pem, fu.key_fingerprint AS from_user_key_fp,
   h.to_user_id, tu.full_name AS to_user_name, tu.role AS to_user_role,
@@ -15,6 +16,7 @@ function toHandover(row) {
   if (!row) return null;
   return {
     id: row.id,
+    organizationId: row.organization_id || DEFAULT_JUDICIAL_ORG_ID,
     evidenceId: row.evidence_id,
     originalFilename: row.original_filename,
     caseId: row.case_id,
@@ -44,6 +46,7 @@ function toHandover(row) {
 export function createHandoverRepo(pool) {
   return {
     async create({
+      organizationId = DEFAULT_JUDICIAL_ORG_ID,
       evidenceId,
       fromUserId,
       toUserId,
@@ -56,11 +59,12 @@ export function createHandoverRepo(pool) {
         handoverCode || `HND-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
       const { rows } = await pool.query(
         `INSERT INTO custody_handovers (
-           evidence_id, from_user_id, to_user_id, handover_code,
+           organization_id, evidence_id, from_user_id, to_user_id, handover_code,
            reason, proposed_status, status, releaser_signature, created_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,'PENDING',$7,$8)
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDING',$8,$9)
          RETURNING id`,
         [
+          organizationId || DEFAULT_JUDICIAL_ORG_ID,
           evidenceId,
           fromUserId,
           toUserId,
@@ -74,7 +78,7 @@ export function createHandoverRepo(pool) {
       return this.findById(rows[0].id);
     },
 
-    async findById(id) {
+    async findById(id, { organizationId = null } = {}) {
       const { rows } = await pool.query(
         `SELECT ${HANDOVER_FIELDS}
            FROM custody_handovers h
@@ -82,13 +86,14 @@ export function createHandoverRepo(pool) {
            JOIN cases c ON c.id = e.case_id
            JOIN users fu ON fu.id = h.from_user_id
            JOIN users tu ON tu.id = h.to_user_id
-          WHERE h.id = $1`,
-        [id]
+          WHERE h.id = $1
+            AND ($2::uuid IS NULL OR h.organization_id = $2 OR e.escalated_to_org_id = $2)`,
+        [id, organizationId]
       );
       return toHandover(rows[0]);
     },
 
-    async list({ userId = null, status = null } = {}) {
+    async list({ userId = null, status = null, organizationId = null } = {}) {
       const { rows } = await pool.query(
         `SELECT ${HANDOVER_FIELDS}
            FROM custody_handovers h
@@ -98,8 +103,9 @@ export function createHandoverRepo(pool) {
            JOIN users tu ON tu.id = h.to_user_id
           WHERE ($1::uuid IS NULL OR h.from_user_id = $1 OR h.to_user_id = $1)
             AND ($2::handover_status IS NULL OR h.status = $2)
+            AND ($3::uuid IS NULL OR h.organization_id = $3 OR e.escalated_to_org_id = $3)
           ORDER BY h.created_at DESC`,
-        [userId, status]
+        [userId, status, organizationId]
       );
       return rows.map(toHandover);
     },

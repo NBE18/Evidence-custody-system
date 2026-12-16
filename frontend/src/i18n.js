@@ -136,3 +136,139 @@ export const translations = {
     createOfficerBtn: "Ajouter un officier",
   },
 };
+
+const CANONICAL_MAP = {
+  ADMIN: "ADMIN",
+  INVESTIGATOR: "ACQUIRER",
+  ACQUIRER: "ACQUIRER",
+  ANALYST: "ANALYST",
+  AUDITOR: "REVIEWER",
+  REVIEWER: "REVIEWER",
+};
+
+const ROLE_LABELS = {
+  JUDICIAL_LAW_ENFORCEMENT: {
+    ADMIN: {
+      en: "Commissaire / Vault Admin",
+      fr: "Commissaire / Administrateur Coffre",
+    },
+    ACQUIRER: {
+      en: "Seizing Officer (OPJ)",
+      fr: "Officier de Police Judiciaire (OPJ)",
+    },
+    ANALYST: {
+      en: "Forensic Analyst",
+      fr: "Expert Judiciaire / Analyste",
+    },
+    REVIEWER: {
+      en: "Procureur / Examining Magistrate",
+      fr: "Procureur / Juge d'Instruction",
+    },
+  },
+  ENTERPRISE_PRIVATE: {
+    ADMIN: {
+      en: "CISO / Workspace Admin",
+      fr: "RSSI / Administrateur Espace",
+    },
+    ACQUIRER: {
+      en: "Incident Responder / IT Custodian",
+      fr: "Responsable d'Incident / Dépositaire IT",
+    },
+    ANALYST: {
+      en: "DFIR Analyst / Internal Auditor",
+      fr: "Analyste DFIR / Auditeur Interne",
+    },
+    REVIEWER: {
+      en: "General Counsel / Compliance Officer",
+      fr: "Directeur Juridique / Conformité",
+    },
+  },
+};
+
+const SUBTYPE_LABELS = {
+  POLICE_GENDARMERIE: { en: "Police / Gendarmerie Cyber Unit", fr: "Unité Cyber Police / Gendarmerie" },
+  JUDICIARY_MAGISTRACY: { en: "Parquet / Examining Magistracy", fr: "Parquet / Cabinet d'Instruction" },
+  ANTIC_CIRT: { en: "ANTIC National CIRT", fr: "ANTIC CIRT National" },
+  BANKING_FINTECH: { en: "Banking & Mobile Money FinTech", fr: "Banque & FinTech Mobile Money" },
+  TELECOM_ISP: { en: "Telecom / ISP Operator", fr: "Opérateur Télécom / FAI" },
+  CORPORATE_SOC: { en: "Enterprise SOC / DFIR", fr: "SOC d'Entreprise / DFIR" },
+  LAW_FIRM: { en: "Legal Practice / Chambers", fr: "Cabinet d'Avocats / Conseil" },
+};
+
+export function formatRoleLabel(
+  role,
+  sectorMode = "JUDICIAL_LAW_ENFORCEMENT",
+  lang = "en"
+) {
+  const mode =
+    sectorMode === "ENTERPRISE_PRIVATE"
+      ? "ENTERPRISE_PRIVATE"
+      : "JUDICIAL_LAW_ENFORCEMENT";
+  const canonical = CANONICAL_MAP[String(role || "").toUpperCase()] || "ACQUIRER";
+  return (
+    ROLE_LABELS[mode]?.[canonical]?.[lang === "fr" ? "fr" : "en"] || String(role || "")
+  );
+}
+
+export function getSectorTerms(
+  lang = "en",
+  sectorMode = "JUDICIAL_LAW_ENFORCEMENT",
+  sectorSubtype = "POLICE_GENDARMERIE"
+) {
+  const isFr = lang === "fr";
+  const isEnterprise = sectorMode === "ENTERPRISE_PRIVATE";
+  const subtypeLabel =
+    SUBTYPE_LABELS[sectorSubtype]?.[isFr ? "fr" : "en"] || sectorSubtype;
+
+  if (isEnterprise) {
+    return {
+      isEnterprise: true,
+      modeBadge: isFr
+        ? `ENTREPRISE PRIVÉE · ${subtypeLabel}`
+        : `ENTERPRISE MODE · ${subtypeLabel}`,
+      navUsersLabel: isFr ? "Dépositaires & Conseil" : "Custodians & Counsel",
+      officersTitle: isFr
+        ? "Dépositaires IT, Analystes DFIR & Direction Juridique"
+        : "Enterprise Custodians, DFIR Analysts & Legal Counsel",
+      createOfficerBtn: isFr ? "Ajouter un dépositaire" : "Add custodian",
+      leadActorCol: isFr ? "Responsable d'Incident" : "Lead Custodian",
+      releasingActorCol: isFr ? "Dépositaire cédant" : "Releasing Custodian",
+      custodianCol: isFr ? "Dépositaire" : "Custodian",
+      accreditationCol: isFr
+        ? "Habilitation DFIR / Conformité"
+        : "DFIR / Compliance Accreditation",
+      sealFieldLabel: isFr
+        ? "Scellé Interne / Étiquette Conteneur"
+        : "Asset / Container Seal Tag",
+      exportPdfBtn: isFr ? "Certificat PDF" : "Preservation PDF",
+      exportPackageBtn: isFr
+        ? "Dossier Corporate (.zip)"
+        : "Corporate Package (.zip)",
+    };
+  }
+
+  return {
+    isEnterprise: false,
+    modeBadge: isFr
+      ? `MODE JUDICIAIRE · ${subtypeLabel}`
+      : `JUDICIAL MODE · ${subtypeLabel}`,
+    navUsersLabel: isFr ? "Officiers" : "Officers",
+    officersTitle: isFr
+      ? "Officiers (OPJ) & Contrôle d'Accès (RBAC)"
+      : "Officers (OPJ) & Role-Based Access Control",
+    createOfficerBtn: isFr ? "Ajouter un officier" : "Add officer",
+    leadActorCol: isFr ? "Officier (OPJ)" : "Lead Officer",
+    releasingActorCol: isFr ? "Officier cédant" : "Releasing Officer",
+    custodianCol: isFr ? "Gardien / Officier" : "Custodian Officer",
+    accreditationCol: isFr
+      ? "Habilitation OPJ / Expert"
+      : "OPJ / Forensic Accreditation",
+    sealFieldLabel: isFr
+      ? "Numéro de Scellé Physique (CPP 2005 Art. 96)"
+      : "Physical Scellé Serial (2005 CPC Art. 96)",
+    exportPdfBtn: isFr ? "PDF Tribunal" : "Court PDF",
+    exportPackageBtn: isFr
+      ? "Dossier Tribunal (.zip)"
+      : "Court Package (.zip)",
+  };
+}

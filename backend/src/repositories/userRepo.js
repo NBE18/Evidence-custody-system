@@ -1,12 +1,27 @@
 import { generateOfficerKeyPair } from "../services/ed25519Service.js";
+import {
+  DEFAULT_JUDICIAL_ORG_ID,
+  enrichUserSectorFields,
+  normalizeToDbRole,
+} from "../services/sectorRoleService.js";
 
-const PUBLIC_FIELDS =
-  "id, full_name, email, role, is_active, public_key_pem, key_fingerprint, accreditation_ref, accreditation_expires_at, created_at";
+const USER_SELECT = `
+  u.id, u.organization_id, u.full_name, u.email, u.role, u.is_active,
+  u.public_key_pem, u.key_fingerprint,
+  u.accreditation_ref, u.accreditation_expires_at, u.created_at,
+  o.name AS organization_name, o.slug AS organization_slug,
+  o.sector_mode, o.sector_subtype
+`;
 
 function toUser(row) {
   if (!row) return null;
-  return {
+  return enrichUserSectorFields({
     id: row.id,
+    organizationId: row.organization_id || DEFAULT_JUDICIAL_ORG_ID,
+    organizationName: row.organization_name ?? null,
+    organizationSlug: row.organization_slug ?? null,
+    sectorMode: row.sector_mode || "JUDICIAL_LAW_ENFORCEMENT",
+    sectorSubtype: row.sector_subtype || "POLICE_GENDARMERIE",
     fullName: row.full_name,
     email: row.email,
     role: row.role,
@@ -19,14 +34,17 @@ function toUser(row) {
       : null,
     createdAt: row.created_at,
     ...(row.password_hash ? { passwordHash: row.password_hash } : {}),
-  };
+  });
 }
 
 export function createUserRepo(db, { masterKey = null } = {}) {
   return {
     async findByEmailWithPassword(email) {
       const { rows } = await db.query(
-        `SELECT ${PUBLIC_FIELDS}, password_hash FROM users WHERE email = $1`,
+        `SELECT ${USER_SELECT}, u.password_hash
+           FROM users u
+           LEFT JOIN organizations o ON o.id = u.organization_id
+          WHERE u.email = $1`,
         [email.toLowerCase()]
       );
       return toUser(rows[0]);
@@ -34,15 +52,23 @@ export function createUserRepo(db, { masterKey = null } = {}) {
 
     async findById(id) {
       const { rows } = await db.query(
-        `SELECT ${PUBLIC_FIELDS} FROM users WHERE id = $1`,
+        `SELECT ${USER_SELECT}
+           FROM users u
+           LEFT JOIN organizations o ON o.id = u.organization_id
+          WHERE u.id = $1`,
         [id]
       );
       return toUser(rows[0]);
     },
 
-    async list() {
+    async list({ organizationId = null } = {}) {
       const { rows } = await db.query(
-        `SELECT ${PUBLIC_FIELDS} FROM users ORDER BY created_at`
+        `SELECT ${USER_SELECT}
+           FROM users u
+           LEFT JOIN organizations o ON o.id = u.organization_id
+          WHERE ($1::uuid IS NULL OR u.organization_id = $1)
+          ORDER BY u.created_at`,
+        [organizationId]
       );
       return rows.map(toUser);
     },
@@ -52,23 +78,25 @@ export function createUserRepo(db, { masterKey = null } = {}) {
       email,
       passwordHash,
       role,
+      organizationId = DEFAULT_JUDICIAL_ORG_ID,
       accreditationRef = null,
       accreditationExpiresAt = null,
     }) {
       const keyPair = masterKey ? generateOfficerKeyPair(masterKey) : null;
       const { rows } = await db.query(
         `INSERT INTO users (
-           full_name, email, password_hash, role,
+           organization_id, full_name, email, password_hash, role,
            public_key_pem, private_key_enc, key_fingerprint,
            accreditation_ref, accreditation_expires_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         RETURNING ${PUBLIC_FIELDS}`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         RETURNING id`,
         [
+          organizationId || DEFAULT_JUDICIAL_ORG_ID,
           fullName,
           email.toLowerCase(),
           passwordHash,
-          role,
+          normalizeToDbRole(role) || role,
           keyPair?.publicKeyPem ?? null,
           keyPair?.privateKeyEnc ?? null,
           keyPair?.keyFingerprint ?? null,
@@ -76,7 +104,7 @@ export function createUserRepo(db, { masterKey = null } = {}) {
           accreditationExpiresAt,
         ]
       );
-      return toUser(rows[0]);
+      return this.findById(rows[0].id);
     },
 
     async update(
@@ -92,10 +120,10 @@ export function createUserRepo(db, { masterKey = null } = {}) {
                 accreditation_ref = CASE WHEN $4::boolean THEN $5 ELSE accreditation_ref END,
                 accreditation_expires_at = CASE WHEN $6::boolean THEN $7 ELSE accreditation_expires_at END
           WHERE id = $1
-          RETURNING ${PUBLIC_FIELDS}`,
+          RETURNING id`,
         [
           id,
-          role ?? null,
+          role !== undefined ? (normalizeToDbRole(role) || role) : null,
           isActive ?? null,
           hasAccRef,
           hasAccRef ? accreditationRef : null,
@@ -103,7 +131,8 @@ export function createUserRepo(db, { masterKey = null } = {}) {
           hasAccExp ? accreditationExpiresAt : null,
         ]
       );
-      return toUser(rows[0]);
+      if (!rows[0]) return null;
+      return this.findById(rows[0].id);
     },
 
     async ensureOfficerKeyPair(id, keyOverride = null) {
@@ -114,7 +143,11 @@ export function createUserRepo(db, { masterKey = null } = {}) {
         [id]
       );
       if (!rows[0]) return null;
-      if (rows[0].public_key_pem && rows[0].private_key_enc && rows[0].key_fingerprint) {
+      if (
+        rows[0].public_key_pem &&
+        rows[0].private_key_enc &&
+        rows[0].key_fingerprint
+      ) {
         return {
           publicKeyPem: rows[0].public_key_pem,
           privateKeyEnc: rows[0].private_key_enc,

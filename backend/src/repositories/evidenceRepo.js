@@ -1,7 +1,12 @@
 import { GENESIS_HASH, createEntry } from "../services/hashChain.js";
+import {
+  DEFAULT_JUDICIAL_ORG_ID,
+  toCanonicalRole,
+} from "../services/sectorRoleService.js";
 
 const EVIDENCE_FIELDS = `
-  e.id, e.case_id, c.case_number, c.title AS case_title, c.cited_articles AS case_cited_articles,
+  e.id, e.organization_id, org.name AS organization_name, org.sector_mode, org.sector_subtype,
+  e.case_id, c.case_number, c.title AS case_title, c.case_scope, c.cited_articles AS case_cited_articles,
   e.description, e.original_filename, e.mime_type, e.size_bytes,
   e.sha256, e.md5, e.encrypted_sha256, e.encryption_iv, e.encryption_tag,
   e.storage_path, e.device_info, e.acquisition_notes,
@@ -12,7 +17,8 @@ const EVIDENCE_FIELDS = `
   e.retention_until, e.disposed_at, e.disposed_by, dbu.full_name AS disposed_by_name,
   e.disposal_authority,
   e.seal_number, e.replica_path, e.external_holder,
-  e.compromised_at, e.compromised_reason
+  e.compromised_at, e.compromised_reason,
+  e.escalated_to_org_id, eorg.name AS escalated_to_org_name, e.enterprise_frozen_at
 `;
 
 function toEvidence(row) {
@@ -29,9 +35,14 @@ function toEvidence(row) {
   }
   return {
     id: row.id,
+    organizationId: row.organization_id || DEFAULT_JUDICIAL_ORG_ID,
+    organizationName: row.organization_name ?? null,
+    sectorMode: row.sector_mode || "JUDICIAL_LAW_ENFORCEMENT",
+    sectorSubtype: row.sector_subtype || "POLICE_GENDARMERIE",
     caseId: row.case_id,
     caseNumber: row.case_number,
     caseTitle: row.case_title,
+    caseScope: row.case_scope || "CRIMINAL_JUDICIAL",
     caseCitedArticles,
     description: row.description,
     originalFilename: row.original_filename,
@@ -53,6 +64,7 @@ function toEvidence(row) {
     currentHolder: row.current_holder,
     currentHolderName: row.current_holder_name,
     currentHolderRole: row.current_holder_role,
+    currentHolderCanonicalRole: toCanonicalRole(row.current_holder_role),
     status: row.status,
     retentionUntil: row.retention_until ? Number(row.retention_until) : null,
     disposedAt: row.disposed_at ? Number(row.disposed_at) : null,
@@ -64,6 +76,11 @@ function toEvidence(row) {
     externalHolder: row.external_holder ?? null,
     compromisedAt: row.compromised_at ? Number(row.compromised_at) : null,
     compromisedReason: row.compromised_reason ?? null,
+    escalatedToOrgId: row.escalated_to_org_id ?? null,
+    escalatedToOrgName: row.escalated_to_org_name ?? null,
+    enterpriseFrozenAt: row.enterprise_frozen_at
+      ? Number(row.enterprise_frozen_at)
+      : null,
   };
 }
 
@@ -95,7 +112,12 @@ export function createEvidenceRepo(pool) {
       return rows[0].id;
     },
 
-    async findById(id, client = pool) {
+    async findById(id, clientOrOpts = pool, maybeOpts = {}) {
+      const isClient =
+        clientOrOpts && typeof clientOrOpts.query === "function";
+      const client = isClient ? clientOrOpts : pool;
+      const opts = isClient ? maybeOpts : clientOrOpts || {};
+      const organizationId = opts.organizationId ?? null;
       const { rows } = await client.query(
         `SELECT ${EVIDENCE_FIELDS}
            FROM evidence e
@@ -103,13 +125,16 @@ export function createEvidenceRepo(pool) {
            JOIN users cb ON cb.id = e.collected_by
            JOIN users ch ON ch.id = e.current_holder
            LEFT JOIN users dbu ON dbu.id = e.disposed_by
-          WHERE e.id = $1`,
-        [id]
+           LEFT JOIN organizations org ON org.id = e.organization_id
+           LEFT JOIN organizations eorg ON eorg.id = e.escalated_to_org_id
+          WHERE e.id = $1
+            AND ($2::uuid IS NULL OR e.organization_id = $2 OR e.escalated_to_org_id = $2)`,
+        [id, organizationId]
       );
       return toEvidence(rows[0]);
     },
 
-    async list({ caseId, status } = {}) {
+    async list({ caseId, status, organizationId = null } = {}) {
       const { rows } = await pool.query(
         `SELECT ${EVIDENCE_FIELDS}
            FROM evidence e
@@ -117,10 +142,13 @@ export function createEvidenceRepo(pool) {
            JOIN users cb ON cb.id = e.collected_by
            JOIN users ch ON ch.id = e.current_holder
            LEFT JOIN users dbu ON dbu.id = e.disposed_by
+           LEFT JOIN organizations org ON org.id = e.organization_id
+           LEFT JOIN organizations eorg ON eorg.id = e.escalated_to_org_id
           WHERE ($1::uuid IS NULL OR e.case_id = $1)
             AND ($2::evidence_status IS NULL OR e.status = $2)
+            AND ($3::uuid IS NULL OR e.organization_id = $3 OR e.escalated_to_org_id = $3)
           ORDER BY e.collected_at DESC, e.id DESC`,
-        [caseId ?? null, status ?? null]
+        [caseId ?? null, status ?? null, organizationId]
       );
       return rows.map(toEvidence);
     },
@@ -129,19 +157,21 @@ export function createEvidenceRepo(pool) {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
+        const orgId = evidence.organizationId || DEFAULT_JUDICIAL_ORG_ID;
 
         await client.query(
           `INSERT INTO evidence (
-             id, case_id, description, original_filename, mime_type, size_bytes,
+             id, organization_id, case_id, description, original_filename, mime_type, size_bytes,
              sha256, md5, encrypted_sha256, encryption_iv, encryption_tag,
              storage_path, device_info, acquisition_notes,
              collected_by, collected_at, collection_place, collection_method,
              current_holder, status, retention_until, seal_number, replica_path
            ) VALUES (
-             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'IN_CUSTODY',$20,$21,$22
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,'IN_CUSTODY',$21,$22,$23
            )`,
           [
             evidence.id,
+            orgId,
             evidence.caseId,
             evidence.description,
             evidence.originalFilename,
@@ -539,6 +569,104 @@ export function createEvidenceRepo(pool) {
         const updatedEvidence = await this.findById(evidenceId, client);
         await client.query("COMMIT");
         return { evidence: updatedEvidence, logEntry };
+      } catch (err) {
+        await client.query("ROLLBACK");
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+
+    async finalizeJudicialEscalation({
+      evidenceId,
+      caseId,
+      targetOrgId,
+      userId,
+      details,
+      hmacKey,
+      signFn = null,
+    }) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const lock = await client.query(
+          `SELECT id FROM evidence WHERE id = $1 FOR UPDATE`,
+          [evidenceId]
+        );
+        if (lock.rowCount === 0) {
+          await client.query("ROLLBACK");
+          return null;
+        }
+        const now = Date.now();
+        const prevRes = await client.query(
+          `SELECT entry_hash FROM custody_log
+            WHERE evidence_id = $1
+            ORDER BY id DESC LIMIT 1`,
+          [evidenceId]
+        );
+        const prevHash = prevRes.rows[0]?.entry_hash ?? GENESIS_HASH;
+        const entry = createEntry(
+          prevHash,
+          {
+            evidenceId,
+            userId,
+            action: "JUDICIAL_ESCALATION",
+            details,
+            timestampMs: now,
+          },
+          hmacKey
+        );
+        const signed = signFn ? await signFn(entry.userId, entry.entryHash) : null;
+        const logRes = await client.query(
+          `INSERT INTO custody_log (
+             evidence_id, user_id, action, details, timestamp_ms, prev_hash, entry_hash,
+             actor_signature, actor_public_key_fp
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+           RETURNING id`,
+          [
+            entry.evidenceId,
+            entry.userId,
+            entry.action,
+            entry.details,
+            entry.timestampMs,
+            entry.prevHash,
+            entry.entryHash,
+            signed?.signature ?? null,
+            signed?.publicKeyFp ?? null,
+          ]
+        );
+        await client.query(
+          `INSERT INTO chain_anchors (evidence_id, last_log_id, entry_hash, anchored_at)
+           VALUES ($1, $2, $3, $4)`,
+          [evidenceId, logRes.rows[0].id, entry.entryHash, entry.timestampMs]
+        );
+        await client.query(
+          `UPDATE evidence
+              SET escalated_to_org_id = $2,
+                  enterprise_frozen_at = $3,
+                  status = 'RELEASED'
+            WHERE id = $1`,
+          [evidenceId, targetOrgId, now]
+        );
+        await client.query(
+          `UPDATE cases
+              SET escalated_to_org_id = $2,
+                  enterprise_frozen_at = COALESCE(enterprise_frozen_at, $3)
+            WHERE id = $1`,
+          [caseId, targetOrgId, now]
+        );
+
+        const updatedEvidence = await this.findById(evidenceId, client);
+        await client.query("COMMIT");
+        return {
+          evidence: updatedEvidence,
+          logEntry: {
+            id: Number(logRes.rows[0].id),
+            ...entry,
+            actorSignature: signed?.signature ?? null,
+            actorPublicKeyFp: signed?.publicKeyFp ?? null,
+          },
+        };
       } catch (err) {
         await client.query("ROLLBACK");
         throw err;

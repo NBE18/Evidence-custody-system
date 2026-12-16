@@ -117,7 +117,87 @@ export function assertOfficerAccredited(user, now = Date.now()) {
  * CISA Respond — Determines whether a chain-of-custody or security breach is statutorily
  * reportable under Cameroonian law and identifies the competent national authorities.
  */
-export function evaluateStatutoryReportability({ category, severity, evidenceId = null }) {
+/**
+ * Sector-Aware Statutory & Regulatory Reportability Engine (Cameroon Law):
+ *  - JUDICIAL_LAW_ENFORCEMENT Mode:
+ *      * Procureur de la République / Examining Magistrate (2005 CPC)
+ *      * ANTIC National CIRT (Law No. 2010/012)
+ *      * Personal Data Protection Authority (Law No. 2024/017)
+ *  - ENTERPRISE_PRIVATE Mode:
+ *      * INTERNAL_CIVIL_HR scope -> routes strictly to Internal General Counsel Legal Hold
+ *        without triggering external criminal law-enforcement alerts prematurely
+ *        (unless personal data / auth intrusion mandates Law 2024/017 notice).
+ *      * BANKING_FINTECH / FINANCIAL_MOMO_FRAUD -> flags Internal Compliance/Risk +
+ *        COBAC Prudential Readiness & ANIF Financial Intelligence Referral.
+ *      * TELECOM_ISP -> flags ART (Law No. 2010/013) + ANTIC National CIRT + Law No. 2024/017.
+ *      * DATA_BREACH / Unauthorized Access -> flags Personal Data Protection Authority
+ *        (Law No. 2024/017) + ANTIC National CIRT (Law No. 2010/012).
+ */
+export function evaluateStatutoryReportability({
+  category,
+  severity,
+  evidenceId = null,
+  sectorMode = "JUDICIAL_LAW_ENFORCEMENT",
+  sectorSubtype = "POLICE_GENDARMERIE",
+  caseScope = "CRIMINAL_JUDICIAL",
+}) {
+  if (sectorMode === "ENTERPRISE_PRIVATE") {
+    // Internal Civil / HR / Contract disputes stay on Internal Legal Counsel Hold
+    // unless there is an external authentication/personal-data breach
+    if (
+      (caseScope === "INTERNAL_CIVIL_HR" || category === "INTERNAL_CIVIL_HR") &&
+      category !== "REPEATED_AUTH_FAILURES" &&
+      category !== "PERSONAL_DATA_BREACH"
+    ) {
+      return {
+        reportable: false,
+        internalHoldOnly: true,
+        reportingBodies: [
+          "Internal General Counsel Legal Hold (Civil / HR Privilege — No External Police Alert)",
+        ],
+      };
+    }
+
+    const bodies = [];
+    const isFinancial =
+      sectorSubtype === "BANKING_FINTECH" ||
+      caseScope === "FINANCIAL_MOMO_FRAUD" ||
+      category === "FINANCIAL_MOMO_FRAUD";
+    const isTelecom = sectorSubtype === "TELECOM_ISP";
+    const isDataOrAuthBreach =
+      caseScope === "DATA_BREACH" ||
+      category === "PERSONAL_DATA_BREACH" ||
+      category === "REPEATED_AUTH_FAILURES" ||
+      category === "RETENTION_DEADLINE_EXPIRED" ||
+      category === "CHAIN_OR_VAULT_BREACH";
+
+    if (isFinancial) {
+      bodies.push("Internal Risk & Compliance Committee");
+      bodies.push("COBAC / ANIF Financial Regulatory Reporting Readiness");
+    }
+    if (isTelecom) {
+      bodies.push("ART — Telecom Regulatory Board (Law No. 2010/013)");
+    }
+    if (isDataOrAuthBreach) {
+      bodies.push("Personal Data Protection Authority (Law No. 2024/017)");
+    }
+    if (
+      severity === "CRITICAL" ||
+      severity === "HIGH" ||
+      category === "CHAIN_OR_VAULT_BREACH" ||
+      category === "REPEATED_AUTH_FAILURES"
+    ) {
+      bodies.push("ANTIC National CIRT (Law No. 2010/012)");
+    }
+
+    return {
+      reportable: bodies.length > 0,
+      internalHoldOnly: false,
+      reportingBodies: [...new Set(bodies)],
+    };
+  }
+
+  // Default: JUDICIAL_LAW_ENFORCEMENT Mode
   const bodies = [];
   if (
     category === "CHAIN_OR_VAULT_BREACH" ||
@@ -135,12 +215,16 @@ export function evaluateStatutoryReportability({ category, severity, evidenceId 
     (evidenceId && severity === "CRITICAL")
   ) {
     bodies.push("Personal Data Protection Authority (Law No. 2024/017)");
-    if (!bodies.includes("ANTIC National CIRT (Law No. 2010/012)") && severity !== "MEDIUM") {
+    if (
+      !bodies.includes("ANTIC National CIRT (Law No. 2010/012)") &&
+      severity !== "MEDIUM"
+    ) {
       bodies.push("ANTIC National CIRT (Law No. 2010/012)");
     }
   }
   return {
     reportable: bodies.length > 0,
+    internalHoldOnly: false,
     reportingBodies: bodies,
   };
 }
@@ -161,6 +245,9 @@ export const DEFAULT_ALERT_THRESHOLDS = {
  *  5. Flags brute-force / failed authentication spikes from `access_audit_log`.
  */
 export async function runDetectionAndGapSweep({
+  organizationId = null,
+  sectorMode = "JUDICIAL_LAW_ENFORCEMENT",
+  sectorSubtype = "POLICE_GENDARMERIE",
   evidenceRepo,
   handoverRepo = null,
   userRepo = null,
@@ -174,22 +261,26 @@ export async function runDetectionAndGapSweep({
   const now = Date.now();
   const cfg = { ...DEFAULT_ALERT_THRESHOLDS, ...thresholds };
   const [evidenceList, handovers, users, recentAccess] = await Promise.all([
-    evidenceRepo.list(),
-    handoverRepo ? handoverRepo.list({}) : Promise.resolve([]),
-    userRepo ? userRepo.list() : Promise.resolve([]),
-    accessAuditRepo ? accessAuditRepo.list({ limit: 250 }) : Promise.resolve([]),
+    evidenceRepo.list({ organizationId }),
+    handoverRepo ? handoverRepo.list({ organizationId }) : Promise.resolve([]),
+    userRepo ? userRepo.list({ organizationId }) : Promise.resolve([]),
+    accessAuditRepo
+      ? accessAuditRepo.list({ organizationId, limit: 250 })
+      : Promise.resolve([]),
   ]);
 
   const userMap = new Map(users.map((u) => [u.id, u]));
   const gaps = [];
   const triggeredAlerts = [];
+  const isEnterprise = sectorMode === "ENTERPRISE_PRIVATE";
 
   async function raise(alertSpec) {
+    const withOrg = { ...alertSpec, organizationId };
     if (!securityOpsRepo) {
-      triggeredAlerts.push({ ...alertSpec, status: "OPEN", occurrences: 1 });
+      triggeredAlerts.push({ ...withOrg, status: "OPEN", occurrences: 1 });
       return;
     }
-    const { alert } = await securityOpsRepo.upsertAlert(alertSpec);
+    const { alert } = await securityOpsRepo.upsertAlert(withOrg);
     triggeredAlerts.push(alert);
   }
 
@@ -207,8 +298,16 @@ export async function runDetectionAndGapSweep({
     const replicaExists =
       ev.replicaPath && fs.existsSync(path.resolve(storageDir, ev.replicaPath));
 
-    // 1. Cryptographic breach or compromised exhibit -> CRITICAL alert
+    // 1. Cryptographic breach or compromised exhibit -> CRITICAL alert with sector-specific legal basis
     if (!check.overallValid) {
+      const rep = evaluateStatutoryReportability({
+        category: ev.compromisedAt ? "COMPROMISED_EXHIBIT" : "CHAIN_OR_VAULT_BREACH",
+        severity: "CRITICAL",
+        evidenceId: ev.id,
+        sectorMode,
+        sectorSubtype,
+        caseScope: ev.caseScope,
+      });
       await raise({
         fingerprint: `BREACH:${ev.id}:${check.errorCodes.join(",") || "TAMPERED"}`,
         category: ev.compromisedAt ? "COMPROMISED_EXHIBIT" : "CHAIN_OR_VAULT_BREACH",
@@ -219,8 +318,14 @@ export async function runDetectionAndGapSweep({
           : `Cryptographic integrity breach on Exhibit ${ev.id}`,
         details: `${check.humanSummary} (${check.summary}). Replica available: ${
           replicaExists ? "YES" : "NO"
-        }.`,
-        legalBasis: "Cameroon Law No. 2010/012 §§52–59 & 2005 Criminal Procedure Code",
+        }. Routing: ${rep.reportingBodies.join(", ")}.`,
+        legalBasis: isEnterprise
+          ? rep.internalHoldOnly
+            ? "Internal Legal Counsel Hold (Civil / HR Privilege)"
+            : `Law No. 2010/012, Law No. 2024/017${
+                sectorSubtype === "BANKING_FINTECH" ? " & COBAC / ANIF" : ""
+              }`
+          : "Cameroon Law No. 2010/012 §§52–59 & 2005 Criminal Procedure Code",
       });
     }
 
@@ -360,7 +465,9 @@ export async function runDetectionAndGapSweep({
     });
   }
 
-  const allAlerts = securityOpsRepo ? await securityOpsRepo.listAlerts() : triggeredAlerts;
+  const allAlerts = securityOpsRepo
+    ? await securityOpsRepo.listAlerts({ organizationId })
+    : triggeredAlerts;
 
   return {
     sweptAt: now,
@@ -378,6 +485,9 @@ export async function runDetectionAndGapSweep({
  * audit across Identify, Protect, Detect, Respond, and Recover under Cameroon Law.
  */
 export async function buildProcessComplianceReport({
+  organizationId = null,
+  sectorMode = "JUDICIAL_LAW_ENFORCEMENT",
+  sectorSubtype = "POLICE_GENDARMERIE",
   evidenceRepo,
   handoverRepo = null,
   userRepo = null,
@@ -389,6 +499,9 @@ export async function buildProcessComplianceReport({
   chainHmacKey,
 }) {
   const sweep = await runDetectionAndGapSweep({
+    organizationId,
+    sectorMode,
+    sectorSubtype,
     evidenceRepo,
     handoverRepo,
     userRepo,
@@ -400,11 +513,13 @@ export async function buildProcessComplianceReport({
   });
 
   const [evidenceList, users, incidents, latestMerkleTsa, accessLogs] = await Promise.all([
-    evidenceRepo.list(),
-    userRepo ? userRepo.list() : Promise.resolve([]),
-    securityOpsRepo ? securityOpsRepo.listIncidents() : Promise.resolve([]),
+    evidenceRepo.list({ organizationId }),
+    userRepo ? userRepo.list({ organizationId }) : Promise.resolve([]),
+    securityOpsRepo ? securityOpsRepo.listIncidents({ organizationId }) : Promise.resolve([]),
     tsaRepo ? tsaRepo.latestMerkleTimestamp() : Promise.resolve(null),
-    accessAuditRepo ? accessAuditRepo.list({ limit: 50 }) : Promise.resolve([]),
+    accessAuditRepo
+      ? accessAuditRepo.list({ organizationId, limit: 50 })
+      : Promise.resolve([]),
   ]);
 
   const activeEvidence = evidenceList.filter((e) => e.status !== "DISPOSED");

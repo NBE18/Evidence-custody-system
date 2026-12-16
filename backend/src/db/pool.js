@@ -114,7 +114,57 @@ export async function createEmbeddedPostgres(dataDir = undefined) {
         ) THEN
           ALTER TYPE custody_action ADD VALUE 'RECOVERED';
         END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_enum e
+          JOIN pg_type t ON t.oid = e.enumtypid
+          WHERE t.typname = 'custody_action' AND e.enumlabel = 'JUDICIAL_ESCALATION'
+        ) THEN
+          ALTER TYPE custody_action ADD VALUE 'JUDICIAL_ESCALATION';
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'sector_mode') THEN
+          CREATE TYPE sector_mode AS ENUM ('JUDICIAL_LAW_ENFORCEMENT', 'ENTERPRISE_PRIVATE');
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'sector_subtype') THEN
+          CREATE TYPE sector_subtype AS ENUM (
+            'POLICE_GENDARMERIE',
+            'JUDICIARY_MAGISTRACY',
+            'ANTIC_CIRT',
+            'BANKING_FINTECH',
+            'TELECOM_ISP',
+            'CORPORATE_SOC',
+            'LAW_FIRM'
+          );
+        END IF;
       END $$;
+
+      CREATE TABLE IF NOT EXISTS organizations (
+          id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          slug           TEXT           NOT NULL UNIQUE,
+          name           TEXT           NOT NULL,
+          sector_mode    sector_mode    NOT NULL,
+          sector_subtype sector_subtype NOT NULL,
+          reg_number     TEXT,
+          created_at     TIMESTAMPTZ    NOT NULL DEFAULT now()
+      );
+      INSERT INTO organizations (id, slug, name, sector_mode, sector_subtype, reg_number)
+      VALUES
+        (
+          '00000000-0000-4000-8000-000000000001',
+          'cameroon-judicial-cyber',
+          'Cameroon Judicial Cybercrime Division (DGSN / PJ)',
+          'JUDICIAL_LAW_ENFORCEMENT',
+          'POLICE_GENDARMERIE',
+          'MINJUSTICE-DGSN-CM-001'
+        ),
+        (
+          '00000000-0000-4000-8000-000000000002',
+          'cameroon-fintech-bank-soc',
+          'Union FinTech & Commercial Bank Cameroon — DFIR SOC',
+          'ENTERPRISE_PRIVATE',
+          'BANKING_FINTECH',
+          'COBAC-RCCM-CM-DLA-2026-B41'
+        )
+      ON CONFLICT (slug) DO NOTHING;
       ALTER TABLE cases ADD COLUMN IF NOT EXISTS cited_articles JSONB NOT NULL DEFAULT '[]'::jsonb;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS public_key_pem TEXT;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS private_key_enc TEXT;
@@ -235,6 +285,40 @@ export async function createEmbeddedPostgres(dataDir = undefined) {
       GRANT SELECT, INSERT, UPDATE ON security_alerts, security_incidents TO custody_app;
       GRANT SELECT, INSERT ON incident_events TO custody_app;
       REVOKE UPDATE, DELETE, TRUNCATE ON incident_events FROM custody_app;
+
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS organization_id UUID NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'::uuid REFERENCES organizations(id);
+      ALTER TABLE cases ADD COLUMN IF NOT EXISTS organization_id UUID NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'::uuid REFERENCES organizations(id);
+      ALTER TABLE cases ADD COLUMN IF NOT EXISTS case_scope TEXT NOT NULL DEFAULT 'CRIMINAL_JUDICIAL';
+      ALTER TABLE cases ADD COLUMN IF NOT EXISTS escalated_to_org_id UUID REFERENCES organizations(id);
+      ALTER TABLE cases ADD COLUMN IF NOT EXISTS enterprise_frozen_at BIGINT;
+      ALTER TABLE evidence ADD COLUMN IF NOT EXISTS organization_id UUID NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'::uuid REFERENCES organizations(id);
+      ALTER TABLE evidence ADD COLUMN IF NOT EXISTS escalated_to_org_id UUID REFERENCES organizations(id);
+      ALTER TABLE evidence ADD COLUMN IF NOT EXISTS enterprise_frozen_at BIGINT;
+      ALTER TABLE custody_handovers ADD COLUMN IF NOT EXISTS organization_id UUID NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'::uuid REFERENCES organizations(id);
+      ALTER TABLE access_audit_log ADD COLUMN IF NOT EXISTS organization_id UUID NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'::uuid REFERENCES organizations(id);
+      ALTER TABLE security_alerts ADD COLUMN IF NOT EXISTS organization_id UUID NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'::uuid REFERENCES organizations(id);
+      ALTER TABLE security_incidents ADD COLUMN IF NOT EXISTS organization_id UUID NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'::uuid REFERENCES organizations(id);
+
+      CREATE TABLE IF NOT EXISTS judicial_escalations (
+          id                       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          evidence_id              TEXT        NOT NULL REFERENCES evidence(id),
+          case_id                  UUID        NOT NULL REFERENCES cases(id),
+          from_org_id              UUID        NOT NULL REFERENCES organizations(id),
+          target_org_id            UUID        NOT NULL REFERENCES organizations(id),
+          requisition_ref          TEXT        NOT NULL,
+          summary_notes            TEXT        NOT NULL,
+          enterprise_freeze_log_id BIGINT      NOT NULL,
+          enterprise_freeze_hash   CHAR(64)    NOT NULL,
+          custodian_user_id        UUID        NOT NULL REFERENCES users(id),
+          custodian_signature      TEXT,
+          counsel_user_id          UUID        REFERENCES users(id),
+          counsel_signature        TEXT,
+          status                   TEXT        NOT NULL DEFAULT 'PENDING_COUNSEL_SIGNOFF',
+          created_at               BIGINT      NOT NULL,
+          escalated_at             BIGINT
+      );
+      CREATE INDEX IF NOT EXISTS idx_judicial_escalations_ev ON judicial_escalations (evidence_id, created_at DESC);
+      GRANT SELECT, INSERT, UPDATE ON organizations, judicial_escalations TO custody_app;
       GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO custody_app;
     `);
   }

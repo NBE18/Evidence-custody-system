@@ -1,6 +1,12 @@
 import { useState } from "react";
 
-export function EvidenceIntakeModal({ cases, defaultCaseId, onClose, onUploaded }) {
+export function EvidenceIntakeModal({
+  sectorTerms,
+  cases,
+  defaultCaseId,
+  onClose,
+  onUploaded,
+}) {
   const openCases = cases.filter((c) => c.status === "OPEN");
   const [caseId, setCaseId] = useState(defaultCaseId || openCases[0]?.id || "");
   const [file, setFile] = useState(null);
@@ -19,7 +25,8 @@ export function EvidenceIntakeModal({ cases, defaultCaseId, onClose, onUploaded 
   function generateScelleSerial() {
     const yr = new Date().getFullYear();
     const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
-    setSealNumber(`SCELLE-CM-${yr}-${rand}`);
+    const prefix = sectorTerms?.isEnterprise ? "SEAL-ENT" : "SCELLE-CM";
+    setSealNumber(`${prefix}-${yr}-${rand}`);
   }
 
   async function handleSubmit(e) {
@@ -143,7 +150,10 @@ export function EvidenceIntakeModal({ cases, defaultCaseId, onClose, onUploaded 
                 <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 12 }}>
                   <div className="field">
                     <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <span>Physical Scellé Serial (2005 CPC Art. 96)</span>
+                      <span>
+                        {sectorTerms?.sealFieldLabel ||
+                          "Physical Scellé Serial (2005 CPC Art. 96)"}
+                      </span>
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"

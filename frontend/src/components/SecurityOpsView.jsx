@@ -26,11 +26,16 @@ function severityTagClass(sev) {
 }
 
 export function SecurityOpsView({
+  lang = "en",
   user,
+  sectorTerms,
   evidenceList,
   onInspectEvidence,
   onAlertsChanged,
 }) {
+  const isEnterprise = Boolean(
+    sectorTerms?.isEnterprise || user?.sectorMode === "ENTERPRISE_PRIVATE"
+  );
   const [subTab, setSubTab] = useState("alerts"); // "alerts" | "incidents" | "compliance" | "entities"
   const [alerts, setAlerts] = useState([]);
   const [incidents, setIncidents] = useState([]);
@@ -284,7 +289,9 @@ export function SecurityOpsView({
           <div className="panel-header">
             <h2>Detective Monitoring &amp; Threshold Alerts</h2>
             <span className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
-              Law No. 2010/012 §§52–59 &amp; Law No. 2024/017
+              {isEnterprise
+                ? "Enterprise Engine: Law 2024/017 · ANTIC (Law 2010/012) · COBAC/ANIF · Legal Hold"
+                : "Judicial Engine: 2005 CPC Procureur · ANTIC (Law 2010/012) · Law 2024/017"}
             </span>
           </div>
           <div className="table-wrap">
@@ -483,6 +490,19 @@ export function SecurityOpsView({
                   <option value="RETENTION_DEADLINE_EXPIRED">
                     RETENTION_DEADLINE_EXPIRED
                   </option>
+                  {isEnterprise && (
+                    <>
+                      <option value="PERSONAL_DATA_BREACH">
+                        PERSONAL_DATA_BREACH (Law No. 2024/017 &amp; ANTIC CIRT)
+                      </option>
+                      <option value="FINANCIAL_MOMO_FRAUD">
+                        FINANCIAL_MOMO_FRAUD (COBAC / ANIF &amp; Risk Escalation)
+                      </option>
+                      <option value="INTERNAL_CIVIL_HR">
+                        INTERNAL_CIVIL_HR (Internal General Counsel Legal Hold Only)
+                      </option>
+                    </>
+                  )}
                 </select>
               </div>
               <div className="field">
@@ -545,12 +565,17 @@ export function SecurityOpsView({
                       </td>
                       <td>
                         <div style={{ fontWeight: 600 }}>{inc.title}</div>
-                        {inc.reportable && inc.reportingBodies?.length > 0 && (
+                        {inc.reportingBodies?.length > 0 && (
                           <div
                             className="mono"
-                            style={{ fontSize: 11, color: "var(--accent)", marginTop: 3 }}
+                            style={{
+                              fontSize: 11,
+                              color: inc.reportable ? "var(--accent)" : "var(--ink-muted)",
+                              marginTop: 3,
+                            }}
                           >
-                            Reportable: {inc.reportingBodies.join(" · ")}
+                            {inc.reportable ? "Reportable: " : "Internal Routing: "}
+                            {inc.reportingBodies.join(" · ")}
                           </div>
                         )}
                       </td>
@@ -611,11 +636,16 @@ export function SecurityOpsView({
               <p style={{ fontSize: 13, margin: "0 0 10px", whiteSpace: "pre-line" }}>
                 {selectedIncident.description}
               </p>
-              {selectedIncident.reportable && (
-                <div className="status-strip warn" style={{ marginBottom: 12 }}>
+              {selectedIncident.reportingBodies?.length > 0 && (
+                <div
+                  className={`status-strip ${selectedIncident.reportable ? "warn" : "ok"}`}
+                  style={{ marginBottom: 12 }}
+                >
                   <span>
                     <AlertTriangle size={14} style={{ verticalAlign: "-2px", marginRight: 6 }} />
-                    Statutory notification required:{" "}
+                    {selectedIncident.reportable
+                      ? "Statutory / Regulatory notification required: "
+                      : "Routed to Internal Legal Hold (zero premature criminal police alert): "}
                     <strong>{selectedIncident.reportingBodies.join(" | ")}</strong>
                   </span>
                 </div>

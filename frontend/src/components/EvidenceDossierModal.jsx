@@ -16,8 +16,11 @@ import {
   Building2,
   RotateCcw,
   Ban,
+  Scale,
+  Lock,
 } from "lucide-react";
 import { api } from "../api.js";
+import { formatRoleLabel } from "../i18n.js";
 
 function formatTs(ms) {
   return new Date(Number(ms)).toLocaleString();
@@ -43,12 +46,17 @@ function prettyDetails(raw) {
 
 export function EvidenceDossierModal({
   t,
+  lang = "en",
   user,
+  sectorTerms,
   evidenceId,
   onClose,
   onMutated,
   onOpenLogAnalysis,
 }) {
+  const isEnterpriseUser = Boolean(
+    sectorTerms?.isEnterprise || user?.sectorMode === "ENTERPRISE_PRIVATE"
+  );
   const [dossier, setDossier] = useState(null);
   const [verification, setVerification] = useState(null);
   const [verifying, setVerifying] = useState(false);
@@ -69,6 +77,12 @@ export function EvidenceDossierModal({
   const [reintegrateSha, setReintegrateSha] = useState("");
   const [acceptanceNotes, setAcceptanceNotes] = useState("");
   const [decommissionReason, setDecommissionReason] = useState("");
+  const [includeEscalationAnnex, setIncludeEscalationAnnex] = useState(true);
+  const [escalation, setEscalation] = useState(null);
+  const [judicialOrgs, setJudicialOrgs] = useState([]);
+  const [targetJudicialOrgId, setTargetJudicialOrgId] = useState("");
+  const [escalationRef, setEscalationRef] = useState("");
+  const [escalationNotes, setEscalationNotes] = useState("");
   const [copiedKey, setCopiedKey] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -76,13 +90,21 @@ export function EvidenceDossierModal({
 
   async function loadAll() {
     setError("");
-    const [detail, check, cust] = await Promise.all([
+    const [detail, check, cust, escRes, orgsRes] = await Promise.all([
       api.getEvidence(evidenceId),
       api.verifyEvidence(evidenceId, false),
       api.listCustodians(),
+      api.getJudicialEscalation(evidenceId).catch(() => ({ escalation: null })),
+      api
+        .listOrganizations("JUDICIAL_LAW_ENFORCEMENT")
+        .catch(() => ({ organizations: [] })),
     ]);
     setDossier(detail);
     setVerification(check.verification);
+    setEscalation(escRes?.escalation || null);
+    const jOrgs = orgsRes?.organizations || [];
+    setJudicialOrgs(jOrgs);
+    if (jOrgs[0] && !targetJudicialOrgId) setTargetJudicialOrgId(jOrgs[0].id);
     const eligible = cust.custodians.filter(
       (c) => c.id !== detail.evidence.currentHolder
     );
@@ -174,13 +196,78 @@ export function EvidenceDossierModal({
     setNotice("");
     setBusy(true);
     try {
-      await api.downloadCourtPackage(evidenceId);
+      await api.downloadCourtPackage(evidenceId, {
+        mode: isEnterpriseUser ? "enterprise" : "judicial",
+        includeEscalationAnnex: isEnterpriseUser ? includeEscalationAnnex : false,
+      });
       setNotice(
-        "Bilingual Court Package (.zip) exported — includes raw exhibit, manifest.json (Ed25519 & RFC 3161), and EN/FR Court Report PDF."
+        isEnterpriseUser
+          ? "Corporate Evidentiary & Compliance Package (.zip) exported — includes raw exhibit, manifest.json, EN/FR Digital Preservation Certificate & Internal Audit Ledger."
+          : "Bilingual Court Package (.zip) exported — includes raw exhibit, manifest.json (Ed25519 & RFC 3161), and EN/FR Court Report PDF."
       );
       const refreshed = await api.getEvidence(evidenceId);
       setDossier(refreshed);
       onMutated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleInitiateEscalation(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.initiateJudicialEscalation(evidenceId, {
+        targetOrgId: targetJudicialOrgId || undefined,
+        requisitionRef: escalationRef,
+        summaryNotes: escalationNotes,
+      });
+      setEscalationRef("");
+      setEscalationNotes("");
+      setNotice(
+        "Step 1 complete: Enterprise Custodian Ed25519 signature recorded. General Counsel / Reviewer must now countersign to freeze the enterprise timeline and open Law Enforcement access."
+      );
+      await loadAll();
+      onMutated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCountersignEscalation() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.countersignJudicialEscalation(evidenceId);
+      setActionMode(null);
+      setNotice(
+        "Judicial Escalation finalized: General Counsel countersigned (Ed25519), pre-seizure enterprise custody timeline locked, JUDICIAL_ESCALATION block sealed, and Law Enforcement Handover Dossier ready."
+      );
+      await loadAll();
+      onMutated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDownloadLeDossier() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.downloadLawEnforcementDossier(evidenceId);
+      setNotice(
+        "Law Enforcement Handover & Transfer Dossier (.zip) downloaded — proves unbroken ISO/IEC 27037 & Law No. 2010/012 pre-seizure preservation."
+      );
     } catch (err) {
       setError(err.message);
     } finally {
@@ -375,8 +462,19 @@ export function EvidenceDossierModal({
   const logs = dossier?.custodyLog || [];
   const tsaRecords = dossier?.trustedTimestamps || [];
   const isDisposed = ev?.status === "DISPOSED";
+  const isEnterpriseFrozenForCaller = Boolean(
+    ev?.enterpriseFrozenAt && ev?.organizationId === user.organizationId
+  );
+  const isOriginatingEnterpriseExhibit = Boolean(
+    ev &&
+      (ev.sectorMode === "ENTERPRISE_PRIVATE" || isEnterpriseUser) &&
+      ev.organizationId === user.organizationId
+  );
   const isCustodianOrAdmin =
-    ev && !isDisposed && (user.role === "ADMIN" || ev.currentHolder === user.id);
+    ev &&
+    !isDisposed &&
+    !isEnterpriseFrozenForCaller &&
+    (user.role === "ADMIN" || ev.currentHolder === user.id);
   const canDownloadFile = user.role !== "AUDITOR" && !isDisposed;
 
   const fileLayerOk = verification?.layers?.file?.intact;
@@ -417,6 +515,57 @@ export function EvidenceDossierModal({
 
           {ev && (
             <>
+              {(ev.enterpriseFrozenAt || escalation) && (
+                <div
+                  className={`status-strip ${
+                    escalation?.status === "ESCALATED" || ev.enterpriseFrozenAt
+                      ? "ok"
+                      : "warn"
+                  }`}
+                  style={{ marginBottom: 14 }}
+                >
+                  <div>
+                    <strong>
+                      <Lock size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                      {escalation?.status === "PENDING_COUNSEL_SIGNOFF"
+                        ? "Judicial Escalation Pending General Counsel Countersignature"
+                        : "Pre-Seizure Enterprise Custody Timeline Locked & Escalated to Law Enforcement"}
+                    </strong>
+                    <div style={{ fontSize: 12, marginTop: 2 }}>
+                      {escalation
+                        ? `Ref: ${escalation.requisitionRef} · Target: ${
+                            escalation.targetOrgName || "Judicial Cyber Unit"
+                          } · Freeze Anchor: ${escalation.enterpriseFreezeHash?.slice(0, 18)}…`
+                        : "Pre-seizure ISO/IEC 27037 corporate chain preserved prior to judicial handover."}
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {escalation?.status === "PENDING_COUNSEL_SIGNOFF" &&
+                      isOriginatingEnterpriseExhibit &&
+                      (user.role === "AUDITOR" || user.role === "ADMIN") && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={busy}
+                          onClick={handleCountersignEscalation}
+                        >
+                          <KeyRound size={12} /> Countersign &amp; Freeze (Ed25519)
+                        </button>
+                      )}
+                    {(escalation?.status === "ESCALATED" || ev.enterpriseFrozenAt) && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={busy || isDisposed || !verification?.overallValid}
+                        onClick={handleDownloadLeDossier}
+                      >
+                        <Scale size={12} /> Law Enforcement Dossier (.zip)
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="toolbar-row">
                 <button
                   className="btn btn-primary btn-sm"
@@ -425,15 +574,38 @@ export function EvidenceDossierModal({
                     isDisposed
                       ? "Raw exhibit was lawfully disposed under Law No. 2024/017"
                       : !verification?.overallValid
-                      ? "Quarantined — resolve integrity failure before packaging for court"
+                      ? "Quarantined — resolve integrity failure before packaging"
+                      : isEnterpriseUser
+                      ? "Download Corporate Evidentiary Package (.zip: Exhibit + manifest.json + EN/FR Digital Preservation Certificate & Internal Audit Ledger)"
                       : "Download Bilingual Court Package (.zip: Exhibit + manifest.json + EN Affidavit / FR Procès-Verbal PDF)"
                   }
                   onClick={handleCourtPackage}
                 >
-                  <PackageCheck size={13} /> Court Package (.zip)
+                  <PackageCheck size={13} />{" "}
+                  {sectorTerms?.exportPackageBtn || "Court Package (.zip)"}
                 </button>
+                {isEnterpriseUser && (
+                  <label
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      fontSize: 11.5,
+                      padding: "0 6px",
+                      color: "var(--ink-muted)",
+                    }}
+                    title="Include Bilingual Judicial Escalation & Pre-Seizure Continuity Annex inside the Corporate Evidentiary PDF"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={includeEscalationAnnex}
+                      onChange={(e) => setIncludeEscalationAnnex(e.target.checked)}
+                    />
+                    + Escalation Annex
+                  </label>
+                )}
                 <button className="btn btn-secondary btn-sm" onClick={handlePdf}>
-                  <FileText size={13} /> {t.exportPdfBtn}
+                  <FileText size={13} /> {sectorTerms?.exportPdfBtn || t.exportPdfBtn}
                 </button>
                 <button className="btn btn-secondary btn-sm" onClick={handleProofBundle}>
                   <FileCode2 size={13} /> {t.exportBundleBtn}
@@ -487,8 +659,23 @@ export function EvidenceDossierModal({
                 <button className="btn btn-secondary btn-sm" onClick={handlePrintQr}>
                   <Printer size={13} /> {t.printQrBtn}
                 </button>
+                {isOriginatingEnterpriseExhibit &&
+                  !isDisposed &&
+                  !ev.compromisedAt &&
+                  !ev.enterpriseFrozenAt && (
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      onClick={() =>
+                        setActionMode(actionMode === "escalate" ? null : "escalate")
+                      }
+                      title="Escalate corporate digital exhibit to Law Enforcement / Judicial Custody under ISO/IEC 27037 & Law No. 2010/012"
+                    >
+                      <Scale size={13} /> Escalate to Law Enforcement
+                    </button>
+                  )}
                 {(user.role === "ADMIN" || user.role === "INVESTIGATOR") &&
                   !isDisposed &&
+                  !isEnterpriseFrozenForCaller &&
                   !ev.compromisedAt && (
                     <button
                       className="btn btn-secondary btn-sm"
@@ -530,7 +717,7 @@ export function EvidenceDossierModal({
                     <Ban size={13} /> Declare Unrecoverable
                   </button>
                 )}
-                {user.role === "ADMIN" && !isDisposed && (
+                {user.role === "ADMIN" && !isDisposed && !isEnterpriseFrozenForCaller && (
                   <button
                     className="btn btn-danger btn-sm"
                     onClick={() =>
@@ -542,6 +729,117 @@ export function EvidenceDossierModal({
                   </button>
                 )}
               </div>
+
+              {actionMode === "escalate" &&
+                isOriginatingEnterpriseExhibit &&
+                !ev.enterpriseFrozenAt && (
+                  <div className="inline-drawer">
+                    <strong style={{ display: "block", marginBottom: 6, fontSize: 13 }}>
+                      Enterprise-to-Law-Enforcement Judicial Escalation Bridge (ISO/IEC 27037 &amp;
+                      Law No. 2010/012)
+                    </strong>
+                    <p style={{ fontSize: 12, color: "var(--ink-muted)", margin: "0 0 12px" }}>
+                      Dual-signoff bridge for criminal complaints or judicial requisitions: Step 1 —
+                      Enterprise Custodian signs pre-seizure anchor; Step 2 — General Counsel /
+                      Compliance Reviewer countersigns to freeze the corporate custody timeline and
+                      generate the Law Enforcement Handover Dossier.
+                    </p>
+
+                    {escalation?.status === "PENDING_COUNSEL_SIGNOFF" ? (
+                      <div>
+                        <div className="mono" style={{ fontSize: 12, marginBottom: 10 }}>
+                          <div>
+                            <strong>Status:</strong> Awaiting General Counsel / Legal Reviewer
+                            Ed25519 Countersignature
+                          </div>
+                          <div>
+                            <strong>Requisition / Complaint Ref:</strong>{" "}
+                            {escalation.requisitionRef}
+                          </div>
+                          <div>
+                            <strong>Target Law Enforcement Unit:</strong>{" "}
+                            {escalation.targetOrgName || escalation.targetOrgId}
+                          </div>
+                          <div>
+                            <strong>Initiated &amp; Signed By:</strong> {escalation.custodianName}
+                          </div>
+                        </div>
+                        {user.role === "AUDITOR" || user.role === "ADMIN" ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={busy}
+                            onClick={handleCountersignEscalation}
+                          >
+                            <KeyRound size={12} /> Countersign as General Counsel &amp; Freeze
+                            Timeline
+                          </button>
+                        ) : (
+                          <div className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                            Switch to General Counsel / Compliance Officer (or Workspace Admin) to
+                            complete countersignature.
+                          </div>
+                        )}
+                      </div>
+                    ) : user.role === "INVESTIGATOR" || user.role === "ADMIN" ? (
+                      <form onSubmit={handleInitiateEscalation}>
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                          <div className="field">
+                            <label>Receiving Law Enforcement / Judicial Unit *</label>
+                            <select
+                              value={targetJudicialOrgId}
+                              onChange={(e) => setTargetJudicialOrgId(e.target.value)}
+                            >
+                              {judicialOrgs.map((org) => (
+                                <option key={org.id} value={org.id}>
+                                  {org.name} ({org.slug})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label>Judicial Requisition / Criminal Referral Ref *</label>
+                            <input
+                              required
+                              minLength={3}
+                              value={escalationRef}
+                              onChange={(e) => setEscalationRef(e.target.value)}
+                              placeholder="Plainte Parquet TGI Douala #2026/884 or Réquisition OPJ"
+                            />
+                          </div>
+                        </div>
+                        <div className="field">
+                          <label>Pre-Seizure Preservation Attestation &amp; Scope *</label>
+                          <textarea
+                            rows={2}
+                            required
+                            minLength={5}
+                            value={escalationNotes}
+                            onChange={(e) => setEscalationNotes(e.target.value)}
+                            placeholder="Exhibit acquired write-blocked by SOC Responder under ISO/IEC 27037 prior to police seizure; SHA-256 and Ed25519 logs intact."
+                          />
+                        </div>
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                            <KeyRound size={12} />
+                            {busy ? "Signing..." : "Sign & Initiate Judicial Escalation (Step 1/2)"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setActionMode(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                        Only an Incident Responder / IT Custodian or CISO Admin can initiate Step 1.
+                      </div>
+                    )}
+                  </div>
+                )}
 
               {actionMode === "transfer" && (
                 <form className="inline-drawer" onSubmit={handleTransfer}>
@@ -993,11 +1291,17 @@ export function EvidenceDossierModal({
                   <div className="meta-cell">
                     <span>Current custodian</span>
                     <strong>
-                      {ev.currentHolderName} ({ev.currentHolderRole}) · {ev.status}
+                      {ev.currentHolderName} (
+                      {formatRoleLabel(
+                        ev.currentHolderRole,
+                        ev.sectorMode || user.sectorMode,
+                        lang
+                      )}
+                      ) · {ev.status}
                     </strong>
                   </div>
                   <div className="meta-cell">
-                    <span>Physical Scellé Serial</span>
+                    <span>{sectorTerms?.sealFieldLabel || "Physical Scellé Serial"}</span>
                     <strong className="mono">{ev.sealNumber || "Unassigned"}</strong>
                   </div>
                   <div className="meta-cell">

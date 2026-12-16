@@ -1,7 +1,10 @@
+import { DEFAULT_JUDICIAL_ORG_ID } from "../services/sectorRoleService.js";
+
 function toAlert(row) {
   if (!row) return null;
   return {
     id: Number(row.id),
+    organizationId: row.organization_id || DEFAULT_JUDICIAL_ORG_ID,
     fingerprint: row.fingerprint,
     category: row.category,
     severity: row.severity,
@@ -30,6 +33,7 @@ function toIncident(row, events = undefined) {
   }
   return {
     id: row.id,
+    organizationId: row.organization_id || DEFAULT_JUDICIAL_ORG_ID,
     incidentCode: row.incident_code,
     evidenceId: row.evidence_id ?? null,
     category: row.category,
@@ -69,6 +73,7 @@ function toIncidentEvent(row) {
 export function createSecurityOpsRepo(pool) {
   return {
     async upsertAlert({
+      organizationId = DEFAULT_JUDICIAL_ORG_ID,
       fingerprint,
       category,
       severity,
@@ -78,12 +83,13 @@ export function createSecurityOpsRepo(pool) {
       details,
       legalBasis = null,
     }) {
+      const orgId = organizationId || DEFAULT_JUDICIAL_ORG_ID;
       const now = Date.now();
       const existing = await pool.query(
         `SELECT * FROM security_alerts
-          WHERE fingerprint = $1 AND status IN ('OPEN', 'ACKNOWLEDGED')
+          WHERE organization_id = $1 AND fingerprint = $2 AND status IN ('OPEN', 'ACKNOWLEDGED')
           ORDER BY id DESC LIMIT 1`,
-        [fingerprint]
+        [orgId, fingerprint]
       );
       if (existing.rows[0]) {
         const { rows } = await pool.query(
@@ -101,11 +107,12 @@ export function createSecurityOpsRepo(pool) {
 
       const { rows } = await pool.query(
         `INSERT INTO security_alerts (
-           fingerprint, category, severity, evidence_id, user_id,
+           organization_id, fingerprint, category, severity, evidence_id, user_id,
            title, details, legal_basis, status, occurrences, created_at, updated_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'OPEN',1,$9,$9)
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'OPEN',1,$10,$10)
          RETURNING *`,
         [
+          orgId,
           fingerprint,
           category,
           severity,
@@ -120,18 +127,21 @@ export function createSecurityOpsRepo(pool) {
       return { alert: toAlert(rows[0]), created: true };
     },
 
-    async findAlertById(id) {
+    async findAlertById(id, { organizationId = null } = {}) {
       const { rows } = await pool.query(
-        `SELECT * FROM security_alerts WHERE id = $1`,
-        [id]
+        `SELECT * FROM security_alerts
+          WHERE id = $1
+            AND ($2::uuid IS NULL OR organization_id = $2)`,
+        [id, organizationId]
       );
       return toAlert(rows[0]);
     },
 
-    async listAlerts({ status = null } = {}) {
+    async listAlerts({ status = null, organizationId = null } = {}) {
       const { rows } = await pool.query(
         `SELECT * FROM security_alerts
           WHERE ($1::text IS NULL OR status = $1)
+            AND ($2::uuid IS NULL OR organization_id = $2)
           ORDER BY
             CASE severity
               WHEN 'CRITICAL' THEN 1
@@ -140,7 +150,7 @@ export function createSecurityOpsRepo(pool) {
               ELSE 4
             END,
             updated_at DESC, id DESC`,
-        [status]
+        [status, organizationId]
       );
       return rows.map(toAlert);
     },
@@ -159,6 +169,7 @@ export function createSecurityOpsRepo(pool) {
     },
 
     async createIncident({
+      organizationId = DEFAULT_JUDICIAL_ORG_ID,
       evidenceId = null,
       category,
       severity,
@@ -182,12 +193,13 @@ export function createSecurityOpsRepo(pool) {
 
         const { rows } = await client.query(
           `INSERT INTO security_incidents (
-             incident_code, evidence_id, category, severity, title, description,
+             organization_id, incident_code, evidence_id, category, severity, title, description,
              status, reportable, reporting_bodies, assigned_to, opened_by,
              source_alert_id, opened_at
-           ) VALUES ($1,$2,$3,$4,$5,$6,'OPEN',$7,$8,$9,$10,$11,$12)
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,'OPEN',$8,$9,$10,$11,$12,$13)
            RETURNING *`,
           [
+            organizationId || DEFAULT_JUDICIAL_ORG_ID,
             incidentCode,
             evidenceId,
             category,
@@ -234,7 +246,7 @@ export function createSecurityOpsRepo(pool) {
       }
     },
 
-    async findIncidentById(id) {
+    async findIncidentById(id, { organizationId = null } = {}) {
       const { rows } = await pool.query(
         `SELECT i.*,
                 au.full_name AS assigned_to_name,
@@ -244,8 +256,9 @@ export function createSecurityOpsRepo(pool) {
            LEFT JOIN users au ON au.id = i.assigned_to
            LEFT JOIN users ou ON ou.id = i.opened_by
            LEFT JOIN users ru ON ru.id = i.resolved_by
-          WHERE i.id = $1`,
-        [id]
+          WHERE i.id = $1
+            AND ($2::uuid IS NULL OR i.organization_id = $2)`,
+        [id, organizationId]
       );
       if (!rows[0]) return null;
       const evRes = await pool.query(
@@ -259,7 +272,7 @@ export function createSecurityOpsRepo(pool) {
       return toIncident(rows[0], evRes.rows.map(toIncidentEvent));
     },
 
-    async listIncidents({ status = null } = {}) {
+    async listIncidents({ status = null, organizationId = null } = {}) {
       const { rows } = await pool.query(
         `SELECT i.*,
                 au.full_name AS assigned_to_name,
@@ -270,8 +283,9 @@ export function createSecurityOpsRepo(pool) {
            LEFT JOIN users ou ON ou.id = i.opened_by
            LEFT JOIN users ru ON ru.id = i.resolved_by
           WHERE ($1::text IS NULL OR i.status = $1)
+            AND ($2::uuid IS NULL OR i.organization_id = $2)
           ORDER BY i.opened_at DESC`,
-        [status]
+        [status, organizationId]
       );
       return rows.map((r) => toIncident(r));
     },

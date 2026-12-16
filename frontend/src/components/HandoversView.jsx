@@ -1,7 +1,15 @@
 import { useState } from "react";
 import { api } from "../api.js";
+import { formatRoleLabel } from "../i18n.js";
 
-export function HandoversView({ user, handovers, onMutated, onInspectEvidence }) {
+export function HandoversView({
+  lang = "en",
+  user,
+  sectorTerms,
+  handovers,
+  onMutated,
+  onInspectEvidence,
+}) {
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -61,7 +69,7 @@ export function HandoversView({ user, handovers, onMutated, onInspectEvidence })
               <tr>
                 <th>Code</th>
                 <th>Exhibit</th>
-                <th>Releasing Officer</th>
+                <th>{sectorTerms?.releasingActorCol || "Releasing Officer"}</th>
                 <th>Reason</th>
                 <th>Target Status</th>
                 <th>Actions</th>
@@ -91,7 +99,7 @@ export function HandoversView({ user, handovers, onMutated, onInspectEvidence })
                     <td>
                       {h.fromUserName}{" "}
                       <span className="mono" style={{ color: "var(--ink-muted)" }}>
-                        ({h.fromUserRole})
+                        ({formatRoleLabel(h.fromUserRole, user.sectorMode, lang)})
                       </span>
                     </td>
                     <td>{h.reason}</td>

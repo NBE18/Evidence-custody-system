@@ -1,9 +1,18 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
+import { formatRoleLabel } from "../i18n.js";
 
 const ROLES = ["ADMIN", "INVESTIGATOR", "ANALYST", "AUDITOR"];
 
-export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser }) {
+export function UsersView({
+  t,
+  lang = "en",
+  sectorTerms,
+  currentUser,
+  users,
+  onCreateUser,
+  onUpdateUser,
+}) {
   const [showCreate, setShowCreate] = useState(false);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -51,9 +60,9 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
   return (
     <div className="panel">
       <div className="panel-header">
-        <h2>{t.officersTitle}</h2>
+        <h2>{sectorTerms?.officersTitle || t.officersTitle}</h2>
         <button className="btn btn-primary btn-sm" onClick={() => setShowCreate(true)}>
-          <Plus size={13} /> {t.createOfficerBtn}
+          <Plus size={13} /> {sectorTerms?.createOfficerBtn || t.createOfficerBtn}
         </button>
       </div>
 
@@ -61,10 +70,10 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
         <table>
           <thead>
             <tr>
-              <th>Officer Name</th>
+              <th>{sectorTerms?.custodianCol || "Officer"} Name</th>
               <th>Email</th>
-              <th>Role</th>
-              <th>OPJ / Forensic Accreditation</th>
+              <th>Sector Role</th>
+              <th>{sectorTerms?.accreditationCol || "OPJ / Forensic Accreditation"}</th>
               <th>Ed25519 Key Fingerprint</th>
               <th>Status</th>
               <th>Controls</th>
@@ -83,7 +92,13 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
                   </td>
                   <td className="mono">{u.email}</td>
                   <td>
-                    <span className="tag">{u.role}</span>
+                    <span className="tag">
+                      {u.roleLabels?.[lang] ||
+                        formatRoleLabel(u.role, currentUser.sectorMode, lang)}
+                    </span>
+                    <div className="mono" style={{ fontSize: 10.5, color: "var(--ink-muted)", marginTop: 2 }}>
+                      {u.canonicalRole || u.role}
+                    </div>
                   </td>
                   <td>
                     {isExpired ? (
@@ -143,7 +158,7 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
                           >
                             {ROLES.map((r) => (
                               <option key={r} value={r}>
-                                {r}
+                                {formatRoleLabel(r, currentUser.sectorMode, lang)} ({r})
                               </option>
                             ))}
                           </select>
@@ -220,7 +235,7 @@ export function UsersView({ t, currentUser, users, onCreateUser, onUpdateUser })
                     <select value={role} onChange={(e) => setRole(e.target.value)}>
                       {ROLES.map((r) => (
                         <option key={r} value={r}>
-                          {r}
+                          {formatRoleLabel(r, currentUser.sectorMode, lang)} ({r})
                         </option>
                       ))}
                     </select>

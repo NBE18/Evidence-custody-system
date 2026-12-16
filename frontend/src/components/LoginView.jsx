@@ -1,15 +1,24 @@
 import { useEffect, useRef, useState } from "react";
-import { Scale, ArrowRight, Eye, EyeOff, Copy, Check, ShieldCheck } from "lucide-react";
+import { Scale, ArrowRight, Eye, EyeOff, Copy, Check, ShieldCheck, Building2 } from "lucide-react";
 import { api } from "../api.js";
+import { formatRoleLabel } from "../i18n.js";
 
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== "false";
 
-const DEMO_ACCOUNTS = [
-  { role: "INVESTIGATOR", name: "Inspector Njume Brian", email: "investigator@cyber.cm" },
-  { role: "ANALYST", name: "Forensic Analyst Ndifor", email: "analyst@cyber.cm" },
-  { role: "AUDITOR", name: "Judicial Auditor Mbah", email: "auditor@cyber.cm" },
-  { role: "ADMIN", name: "Commissaire Admin", email: "admin@cyber.cm" },
-];
+const DEMO_PROFILES = {
+  JUDICIAL_LAW_ENFORCEMENT: [
+    { role: "INVESTIGATOR", name: "Inspector Njume Brian", email: "investigator@cyber.cm" },
+    { role: "ANALYST", name: "Forensic Analyst Ndifor", email: "analyst@cyber.cm" },
+    { role: "AUDITOR", name: "Judicial Auditor Mbah", email: "auditor@cyber.cm" },
+    { role: "ADMIN", name: "Commissaire Admin", email: "admin@cyber.cm" },
+  ],
+  ENTERPRISE_PRIVATE: [
+    { role: "INVESTIGATOR", name: "SOC Lead Etonde (IT Custodian)", email: "responder@unionbank.cm" },
+    { role: "ANALYST", name: "DFIR Analyst Tchoumi", email: "dfir@unionbank.cm" },
+    { role: "AUDITOR", name: "Me. Fokou (General Counsel)", email: "counsel@unionbank.cm" },
+    { role: "ADMIN", name: "CISO UnionBank FinTech", email: "ciso@unionbank.cm" },
+  ],
+};
 
 export function LoginView({
   t,
@@ -26,6 +35,9 @@ export function LoginView({
   const [password, setPassword] = useState(DEMO_MODE ? "CyberDefense2026!" : "");
   const [showPassword, setShowPassword] = useState(false);
   const [role, setRole] = useState("INVESTIGATOR");
+  const [demoSector, setDemoSector] = useState("JUDICIAL_LAW_ENFORCEMENT");
+  const [organizations, setOrganizations] = useState([]);
+  const [organizationId, setOrganizationId] = useState("");
   const [error, setError] = useState("");
   const [infoNotice, setInfoNotice] = useState("");
   const [loading, setLoading] = useState(false);
@@ -47,6 +59,14 @@ export function LoginView({
 
   useEffect(() => {
     api.getPublicMerkleRoot().then(setMerkleInfo).catch(() => {});
+    api
+      .listOrganizations()
+      .then((res) => {
+        const orgs = res.organizations || [];
+        setOrganizations(orgs);
+        if (orgs[0]) setOrganizationId(orgs[0].id);
+      })
+      .catch(() => {});
     api
       .getAuthConfig()
       .then((cfg) => setAuthConfig({ ...cfg, configReachable: true }))
@@ -110,7 +130,13 @@ export function LoginView({
       if (mode === "signin") {
         await onLogin(email, password);
       } else {
-        await onRegister({ fullName, email, password, role });
+        await onRegister({
+          fullName,
+          email,
+          password,
+          role,
+          ...(organizationId ? { organizationId } : {}),
+        });
       }
     } catch (err) {
       setError(err.message);
@@ -181,6 +207,24 @@ export function LoginView({
     setTimeout(() => setCopiedRoot(false), 1500);
   }
 
+  function pickDemoSector(nextSector) {
+    setDemoSector(nextSector);
+    const list = DEMO_PROFILES[nextSector] || DEMO_PROFILES.JUDICIAL_LAW_ENFORCEMENT;
+    if (list[0]) {
+      setMode("signin");
+      setEmail(list[0].email);
+      setPassword("CyberDefense2026!");
+      setError("");
+      setInfoNotice("");
+    }
+  }
+
+  const selectedSignupOrg =
+    organizations.find((o) => o.id === organizationId) || organizations[0] || null;
+  const signupSectorMode =
+    selectedSignupOrg?.sectorMode || "JUDICIAL_LAW_ENFORCEMENT";
+  const activeDemoAccounts =
+    DEMO_PROFILES[demoSector] || DEMO_PROFILES.JUDICIAL_LAW_ENFORCEMENT;
   const normalizedEmail = email.trim().toLowerCase();
   const merkleTimestamp = merkleInfo?.computedAt
     ? new Date(merkleInfo.computedAt).toLocaleTimeString([], {
@@ -310,7 +354,7 @@ export function LoginView({
               {t.appTitle}
             </div>
             <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-muted)" }}>
-              {lang === "fr" ? "ACCÈS OFFICIER" : "OFFICER GATEWAY"}
+              {lang === "fr" ? "PORTAIL MULTI-SECTEUR" : "MULTI-SECTOR GATEWAY"}
             </span>
           </div>
 
@@ -353,9 +397,30 @@ export function LoginView({
           <form onSubmit={handleSubmit}>
             {mode === "request" && (
               <>
+                {organizations.length > 0 && (
+                  <div className="field">
+                    <label htmlFor="signup-org">
+                      {lang === "fr"
+                        ? "Organisation / Espace de travail"
+                        : "Organization / Workspace"}
+                    </label>
+                    <select
+                      id="signup-org"
+                      value={organizationId}
+                      onChange={(e) => setOrganizationId(e.target.value)}
+                    >
+                      {organizations.map((org) => (
+                        <option key={org.id} value={org.id}>
+                          [{org.sectorMode === "ENTERPRISE_PRIVATE" ? "ENTERPRISE" : "JUDICIAL"}]{" "}
+                          {org.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div className="field">
                   <label htmlFor="signup-name">
-                    {lang === "fr" ? "Nom complet et grade" : "Full name & rank"}
+                    {lang === "fr" ? "Nom complet et titre" : "Full name & title"}
                   </label>
                   <input
                     id="signup-name"
@@ -364,21 +429,31 @@ export function LoginView({
                     minLength={2}
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Inspector Njume Brian"
+                    placeholder={
+                      signupSectorMode === "ENTERPRISE_PRIVATE"
+                        ? "SOC Lead / General Counsel Name"
+                        : "Inspector Njume Brian"
+                    }
                   />
                 </div>
                 <div className="field">
                   <label htmlFor="signup-role">
-                    {lang === "fr" ? "Rôle demandé" : "Requested forensic role"}
+                    {lang === "fr" ? "Rôle demandé" : "Requested sector role"}
                   </label>
                   <select
                     id="signup-role"
                     value={role}
                     onChange={(e) => setRole(e.target.value)}
                   >
-                    <option value="INVESTIGATOR">INVESTIGATOR</option>
-                    <option value="ANALYST">ANALYST</option>
-                    <option value="AUDITOR">AUDITOR (Read-only)</option>
+                    <option value="INVESTIGATOR">
+                      {formatRoleLabel("INVESTIGATOR", signupSectorMode, lang)}
+                    </option>
+                    <option value="ANALYST">
+                      {formatRoleLabel("ANALYST", signupSectorMode, lang)}
+                    </option>
+                    <option value="AUDITOR">
+                      {formatRoleLabel("AUDITOR", signupSectorMode, lang)}
+                    </option>
                   </select>
                 </div>
               </>
@@ -470,19 +545,46 @@ export function LoginView({
                 <span className="demo-label">{t.demoQuickFill}</span>
                 <span className="sandbox-pill">SANDBOX</span>
               </div>
+              <div
+                className="filter-tabs"
+                role="tablist"
+                aria-label="Demo sector workspace"
+                style={{ margin: "8px 0 6px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}
+              >
+                <button
+                  type="button"
+                  className={`btn btn-sm ${
+                    demoSector === "JUDICIAL_LAW_ENFORCEMENT" ? "btn-primary" : "btn-secondary"
+                  }`}
+                  onClick={() => pickDemoSector("JUDICIAL_LAW_ENFORCEMENT")}
+                >
+                  <Scale size={12} />{" "}
+                  {lang === "fr" ? "Police / Justice" : "Judicial / Police"}
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${
+                    demoSector === "ENTERPRISE_PRIVATE" ? "btn-primary" : "btn-secondary"
+                  }`}
+                  onClick={() => pickDemoSector("ENTERPRISE_PRIVATE")}
+                >
+                  <Building2 size={12} />{" "}
+                  {lang === "fr" ? "Banque / Entreprise" : "Enterprise / Bank SOC"}
+                </button>
+              </div>
               <div className="demo-helper">{t.demoHelper}</div>
               <div className="demo-list">
-                {DEMO_ACCOUNTS.map((acct) => {
+                {activeDemoAccounts.map((acct) => {
                   const isSelected = normalizedEmail === acct.email.toLowerCase();
                   return (
                     <button
-                      key={acct.role}
+                      key={acct.email}
                       type="button"
                       className={`demo-item ${isSelected ? "active" : ""}`}
                       aria-pressed={isSelected}
                       onClick={() => pickDemo(acct)}
                     >
-                      <strong>{acct.role}</strong>
+                      <strong>{formatRoleLabel(acct.role, demoSector, lang)}</strong>
                       <span>{acct.name}</span>
                     </button>
                   );

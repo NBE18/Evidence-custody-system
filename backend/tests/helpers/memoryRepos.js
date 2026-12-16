@@ -1,38 +1,106 @@
 import crypto from "crypto";
 import { GENESIS_HASH, createEntry } from "../../src/services/hashChain.js";
 import { generateOfficerKeyPair } from "../../src/services/ed25519Service.js";
+import {
+  DEFAULT_JUDICIAL_ORG_ID,
+  enrichUserSectorFields,
+} from "../../src/services/sectorRoleService.js";
+import { SEEDED_ORGANIZATIONS } from "../../src/repositories/organizationRepo.js";
 
 // In-memory versions of the repositories, used only by tests.
 
-export function memoryUserRepo({ masterKey = null } = {}) {
+export function memoryOrganizationRepo() {
+  const orgs = new Map();
+  for (const seed of SEEDED_ORGANIZATIONS) {
+    orgs.set(seed.id, { ...seed, createdAt: new Date() });
+  }
+  return {
+    _map: orgs,
+    async list({ sectorMode = null } = {}) {
+      return [...orgs.values()]
+        .filter((o) => !sectorMode || o.sectorMode === sectorMode)
+        .map((o) => ({ ...o }));
+    },
+    async findById(id) {
+      const o = orgs.get(id);
+      return o ? { ...o } : null;
+    },
+    async findBySlug(slug) {
+      const target = String(slug || "").toLowerCase();
+      for (const o of orgs.values()) {
+        if (o.slug === target) return { ...o };
+      }
+      return null;
+    },
+    async create({ slug, name, sectorMode, sectorSubtype, regNumber = null }) {
+      const o = {
+        id: crypto.randomUUID(),
+        slug: slug.toLowerCase(),
+        name,
+        sectorMode,
+        sectorSubtype,
+        regNumber,
+        createdAt: new Date(),
+      };
+      orgs.set(o.id, o);
+      return { ...o };
+    },
+  };
+}
+
+export function memoryUserRepo({ masterKey = null, orgRepo = null } = {}) {
   const users = new Map();
+  const resolveOrg = (orgId) => {
+    const id = orgId || DEFAULT_JUDICIAL_ORG_ID;
+    if (orgRepo?._map?.has(id)) return orgRepo._map.get(id);
+    return (
+      SEEDED_ORGANIZATIONS.find((o) => o.id === id) || SEEDED_ORGANIZATIONS[0]
+    );
+  };
   const strip = (u) => {
     if (!u) return null;
     const { passwordHash, privateKeyEnc, ...rest } = u;
-    return { ...rest };
+    const org = resolveOrg(u.organizationId);
+    return enrichUserSectorFields({
+      ...rest,
+      organizationId: org.id,
+      organizationName: org.name,
+      organizationSlug: org.slug,
+      sectorMode: org.sectorMode,
+      sectorSubtype: org.sectorSubtype,
+    });
   };
   return {
     async findByEmailWithPassword(email) {
-      for (const u of users.values()) if (u.email === email.toLowerCase()) return { ...u };
+      for (const u of users.values()) {
+        if (u.email === email.toLowerCase()) {
+          const pub = strip(u);
+          return { ...pub, passwordHash: u.passwordHash };
+        }
+      }
       return null;
     },
     async findById(id) {
       return strip(users.get(id));
     },
-    async list() {
-      return [...users.values()].map(strip);
+    async list({ organizationId = null } = {}) {
+      return [...users.values()]
+        .filter((u) => !organizationId || u.organizationId === organizationId)
+        .map(strip);
     },
     async create({
       fullName,
       email,
       passwordHash,
       role,
+      organizationId = DEFAULT_JUDICIAL_ORG_ID,
       accreditationRef = null,
       accreditationExpiresAt = null,
     }) {
       const kp = masterKey ? generateOfficerKeyPair(masterKey) : null;
       const u = {
         id: crypto.randomUUID(),
+        organizationId: organizationId || DEFAULT_JUDICIAL_ORG_ID,
         fullName,
         email: email.toLowerCase(),
         passwordHash,
@@ -87,16 +155,32 @@ export function memoryCaseRepo(userRepo) {
   const cases = new Map();
   let seq = 0;
   return {
-    async create({ title, description, citedArticles = [], createdBy }) {
+    _rawCases: cases,
+    async create({
+      title,
+      description,
+      caseScope = "CRIMINAL_JUDICIAL",
+      citedArticles = [],
+      createdBy,
+      organizationId = null,
+    }) {
       seq += 1;
       const owner = await userRepo.findById(createdBy);
+      const orgId = organizationId || owner?.organizationId || DEFAULT_JUDICIAL_ORG_ID;
       const c = {
         id: crypto.randomUUID(),
+        organizationId: orgId,
+        organizationName: owner?.organizationName ?? null,
+        sectorMode: owner?.sectorMode || "JUDICIAL_LAW_ENFORCEMENT",
+        sectorSubtype: owner?.sectorSubtype || "POLICE_GENDARMERIE",
         caseNumber: `CASE-${new Date().getFullYear()}-${String(seq).padStart(4, "0")}`,
         title,
         description,
+        caseScope,
         citedArticles: Array.isArray(citedArticles) ? citedArticles : [],
         status: "OPEN",
+        escalatedToOrgId: null,
+        enterpriseFrozenAt: null,
         createdBy,
         createdByName: owner?.fullName,
         createdAt: new Date(),
@@ -104,15 +188,31 @@ export function memoryCaseRepo(userRepo) {
       cases.set(c.id, c);
       return { ...c };
     },
-    async list({ status } = {}) {
-      return [...cases.values()].filter((c) => !status || c.status === status);
+    async list({ status, organizationId = null } = {}) {
+      return [...cases.values()].filter(
+        (c) =>
+          (!status || c.status === status) &&
+          (!organizationId ||
+            c.organizationId === organizationId ||
+            c.escalatedToOrgId === organizationId)
+      );
     },
-    async findById(id) {
-      return cases.get(id) ? { ...cases.get(id) } : null;
-    },
-    async updateStatus(id, status) {
+    async findById(id, { organizationId = null } = {}) {
       const c = cases.get(id);
       if (!c) return null;
+      if (
+        organizationId &&
+        c.organizationId !== organizationId &&
+        c.escalatedToOrgId !== organizationId
+      ) {
+        return null;
+      }
+      return { ...c };
+    },
+    async updateStatus(id, status, { organizationId = null } = {}) {
+      const found = await this.findById(id, { organizationId });
+      if (!found) return null;
+      const c = cases.get(id);
       c.status = status;
       return { ...c };
     },
@@ -136,8 +236,13 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
     const dbu = e.disposedBy ? await userRepo.findById(e.disposedBy) : null;
     return {
       ...e,
+      organizationId: e.organizationId || c?.organizationId || DEFAULT_JUDICIAL_ORG_ID,
+      organizationName: c?.organizationName ?? null,
+      sectorMode: c?.sectorMode || "JUDICIAL_LAW_ENFORCEMENT",
+      sectorSubtype: c?.sectorSubtype || "POLICE_GENDARMERIE",
       caseNumber: c?.caseNumber,
       caseTitle: c?.title,
+      caseScope: c?.caseScope || "CRIMINAL_JUDICIAL",
       caseCitedArticles: c?.citedArticles || [],
       collectedByName: cb?.fullName,
       currentHolderName: ch?.fullName,
@@ -156,20 +261,43 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
       return `EV-${new Date().getFullYear()}-${String(seq).padStart(4, "0")}`;
     },
 
-    async findById(id) {
-      return enrich(items.get(id));
+    async findById(id, clientOrOpts = {}, maybeOpts = {}) {
+      const opts =
+        clientOrOpts && typeof clientOrOpts.query === "function"
+          ? maybeOpts
+          : clientOrOpts || {};
+      const organizationId = opts.organizationId ?? null;
+      const item = items.get(id);
+      if (!item) return null;
+      const orgId = item.organizationId || DEFAULT_JUDICIAL_ORG_ID;
+      if (
+        organizationId &&
+        orgId !== organizationId &&
+        item.escalatedToOrgId !== organizationId
+      ) {
+        return null;
+      }
+      return enrich(item);
     },
 
-    async list({ caseId, status } = {}) {
-      const filtered = [...items.values()].filter(
-        (e) => (!caseId || e.caseId === caseId) && (!status || e.status === status)
-      );
+    async list({ caseId, status, organizationId = null } = {}) {
+      const filtered = [...items.values()].filter((e) => {
+        const orgId = e.organizationId || DEFAULT_JUDICIAL_ORG_ID;
+        return (
+          (!caseId || e.caseId === caseId) &&
+          (!status || e.status === status) &&
+          (!organizationId ||
+            orgId === organizationId ||
+            e.escalatedToOrgId === organizationId)
+        );
+      });
       return Promise.all(filtered.map(enrich));
     },
 
     async createWithInitialLog({ evidence, hmacKey, signFn = null }) {
       const stored = {
         ...evidence,
+        organizationId: evidence.organizationId || DEFAULT_JUDICIAL_ORG_ID,
         currentHolder: evidence.collectedBy,
         status: "IN_CUSTODY",
         retentionUntil: evidence.retentionUntil ?? null,
@@ -181,6 +309,8 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
         externalHolder: null,
         compromisedAt: null,
         compromisedReason: null,
+        escalatedToOrgId: null,
+        enterpriseFrozenAt: null,
       };
       items.set(stored.id, stored);
 
@@ -397,6 +527,59 @@ export function memoryEvidenceRepo(userRepo, caseRepo) {
       return { evidence: await enrich(item), logEntry: savedLog };
     },
 
+    async finalizeJudicialEscalation({
+      evidenceId,
+      caseId,
+      targetOrgId,
+      userId,
+      details,
+      hmacKey,
+      signFn = null,
+    }) {
+      const item = items.get(evidenceId);
+      if (!item) return null;
+      const now = Date.now();
+      const evLogs = logs.filter((l) => l.evidenceId === evidenceId);
+      const prevHash = evLogs.length > 0 ? evLogs[evLogs.length - 1].entryHash : GENESIS_HASH;
+      const entry = createEntry(
+        prevHash,
+        {
+          evidenceId,
+          userId,
+          action: "JUDICIAL_ESCALATION",
+          details,
+          timestampMs: now,
+        },
+        hmacKey
+      );
+      const signed = signFn ? await signFn(entry.userId, entry.entryHash) : null;
+      logSeq += 1;
+      const savedLog = {
+        id: logSeq,
+        ...entry,
+        actorSignature: signed?.signature ?? null,
+        actorPublicKeyFp: signed?.publicKeyFp ?? null,
+      };
+      logs.push(savedLog);
+      anchorSeq += 1;
+      anchors.push({
+        id: anchorSeq,
+        evidenceId,
+        lastLogId: logSeq,
+        entryHash: entry.entryHash,
+        anchoredAt: entry.timestampMs,
+      });
+      item.escalatedToOrgId = targetOrgId;
+      item.enterpriseFrozenAt = now;
+      item.status = "RELEASED";
+      if (caseRepo?._rawCases?.has(caseId)) {
+        const c = caseRepo._rawCases.get(caseId);
+        c.escalatedToOrgId = targetOrgId;
+        c.enterpriseFrozenAt = c.enterpriseFrozenAt || now;
+      }
+      return { evidence: await enrich(item), logEntry: savedLog };
+    },
+
     async getChainAndAnchor(evidenceId) {
       const evLogs = await Promise.all(
         logs
@@ -445,6 +628,7 @@ export function memoryHandoverRepo(userRepo, evidenceRepo) {
 
   return {
     async create({
+      organizationId = DEFAULT_JUDICIAL_ORG_ID,
       evidenceId,
       fromUserId,
       toUserId,
@@ -455,6 +639,7 @@ export function memoryHandoverRepo(userRepo, evidenceRepo) {
     }) {
       const h = {
         id: crypto.randomUUID(),
+        organizationId: organizationId || DEFAULT_JUDICIAL_ORG_ID,
         evidenceId,
         fromUserId,
         toUserId,
@@ -472,14 +657,20 @@ export function memoryHandoverRepo(userRepo, evidenceRepo) {
       handovers.set(h.id, h);
       return enrich(h);
     },
-    async findById(id) {
-      return enrich(handovers.get(id));
+    async findById(id, { organizationId = null } = {}) {
+      const h = handovers.get(id);
+      if (!h) return null;
+      if (organizationId && (h.organizationId || DEFAULT_JUDICIAL_ORG_ID) !== organizationId) {
+        return null;
+      }
+      return enrich(h);
     },
-    async list({ userId = null, status = null } = {}) {
+    async list({ userId = null, status = null, organizationId = null } = {}) {
       const filtered = [...handovers.values()].filter(
         (h) =>
           (!userId || h.fromUserId === userId || h.toUserId === userId) &&
-          (!status || h.status === status)
+          (!status || h.status === status) &&
+          (!organizationId || (h.organizationId || DEFAULT_JUDICIAL_ORG_ID) === organizationId)
       );
       return Promise.all(filtered.map(enrich));
     },
@@ -550,6 +741,7 @@ export function memoryAccessAuditRepo(userRepo = null) {
   let seq = 0;
   return {
     async logAccess({
+      organizationId = DEFAULT_JUDICIAL_ORG_ID,
       evidenceId = null,
       userId = null,
       userRole = "UNKNOWN",
@@ -562,6 +754,7 @@ export function memoryAccessAuditRepo(userRepo = null) {
       seq += 1;
       const row = {
         id: seq,
+        organizationId: organizationId || DEFAULT_JUDICIAL_ORG_ID,
         evidenceId,
         userId,
         userRole,
@@ -574,9 +767,13 @@ export function memoryAccessAuditRepo(userRepo = null) {
       rows.push(row);
       return { ...row };
     },
-    async list({ evidenceId = null, limit = 100 } = {}) {
+    async list({ evidenceId = null, organizationId = null, limit = 100 } = {}) {
       const filtered = rows
-        .filter((r) => !evidenceId || r.evidenceId === evidenceId)
+        .filter(
+          (r) =>
+            (!evidenceId || r.evidenceId === evidenceId) &&
+            (!organizationId || r.organizationId === organizationId)
+        )
         .sort((a, b) => b.timestampMs - a.timestampMs || b.id - a.id)
         .slice(0, limit);
       return Promise.all(
@@ -599,6 +796,7 @@ export function memorySecurityOpsRepo(userRepo = null) {
 
   return {
     async upsertAlert({
+      organizationId = DEFAULT_JUDICIAL_ORG_ID,
       fingerprint,
       category,
       severity,
@@ -608,9 +806,11 @@ export function memorySecurityOpsRepo(userRepo = null) {
       details,
       legalBasis = null,
     }) {
+      const orgId = organizationId || DEFAULT_JUDICIAL_ORG_ID;
       const now = Date.now();
       const existing = alerts.find(
         (a) =>
+          a.organizationId === orgId &&
           a.fingerprint === fingerprint &&
           (a.status === "OPEN" || a.status === "ACKNOWLEDGED")
       );
@@ -624,6 +824,7 @@ export function memorySecurityOpsRepo(userRepo = null) {
       alertSeq += 1;
       const alert = {
         id: alertSeq,
+        organizationId: orgId,
         fingerprint,
         category,
         severity,
@@ -641,13 +842,21 @@ export function memorySecurityOpsRepo(userRepo = null) {
       alerts.push(alert);
       return { alert: { ...alert }, created: true };
     },
-    async findAlertById(id) {
-      const a = alerts.find((x) => x.id === Number(id));
+    async findAlertById(id, { organizationId = null } = {}) {
+      const a = alerts.find(
+        (x) =>
+          x.id === Number(id) &&
+          (!organizationId || x.organizationId === organizationId)
+      );
       return a ? { ...a } : null;
     },
-    async listAlerts({ status = null } = {}) {
+    async listAlerts({ status = null, organizationId = null } = {}) {
       return alerts
-        .filter((a) => !status || a.status === status)
+        .filter(
+          (a) =>
+            (!status || a.status === status) &&
+            (!organizationId || a.organizationId === organizationId)
+        )
         .map((a) => ({ ...a }));
     },
     async updateAlertStatus(id, { status, incidentId = null }) {
@@ -659,6 +868,7 @@ export function memorySecurityOpsRepo(userRepo = null) {
       return { ...a };
     },
     async createIncident({
+      organizationId = DEFAULT_JUDICIAL_ORG_ID,
       evidenceId = null,
       category,
       severity,
@@ -676,6 +886,7 @@ export function memorySecurityOpsRepo(userRepo = null) {
       const incidentCode = `INC-${new Date().getFullYear()}-${String(incSeq).padStart(4, "0")}`;
       const inc = {
         id,
+        organizationId: organizationId || DEFAULT_JUDICIAL_ORG_ID,
         incidentCode,
         evidenceId,
         category,
@@ -714,9 +925,10 @@ export function memorySecurityOpsRepo(userRepo = null) {
       }
       return this.findIncidentById(id);
     },
-    async findIncidentById(id) {
+    async findIncidentById(id, { organizationId = null } = {}) {
       const inc = incidents.get(id);
       if (!inc) return null;
+      if (organizationId && inc.organizationId !== organizationId) return null;
       const au = inc.assignedTo && userRepo ? await userRepo.findById(inc.assignedTo) : null;
       const ou = inc.openedBy && userRepo ? await userRepo.findById(inc.openedBy) : null;
       const ru = inc.resolvedBy && userRepo ? await userRepo.findById(inc.resolvedBy) : null;
@@ -736,8 +948,12 @@ export function memorySecurityOpsRepo(userRepo = null) {
         events: incEvents,
       };
     },
-    async listIncidents({ status = null } = {}) {
-      const list = [...incidents.values()].filter((i) => !status || i.status === status);
+    async listIncidents({ status = null, organizationId = null } = {}) {
+      const list = [...incidents.values()].filter(
+        (i) =>
+          (!status || i.status === status) &&
+          (!organizationId || i.organizationId === organizationId)
+      );
       return Promise.all(list.map((i) => this.findIncidentById(i.id)));
     },
     async updateIncident(
@@ -774,6 +990,61 @@ export function memorySecurityOpsRepo(userRepo = null) {
         timestampMs: now,
       });
       return this.findIncidentById(id);
+    },
+  };
+}
+
+export function memoryEscalationRepo(userRepo = null, orgRepo = null) {
+  const escalations = new Map();
+  async function enrich(e) {
+    if (!e) return null;
+    const cu = e.custodianUserId && userRepo ? await userRepo.findById(e.custodianUserId) : null;
+    const lu = e.counselUserId && userRepo ? await userRepo.findById(e.counselUserId) : null;
+    const fo = e.fromOrgId && orgRepo ? await orgRepo.findById(e.fromOrgId) : null;
+    const to = e.targetOrgId && orgRepo ? await orgRepo.findById(e.targetOrgId) : null;
+    return {
+      ...e,
+      fromOrgName: fo?.name ?? null,
+      targetOrgName: to?.name ?? null,
+      custodianName: cu?.fullName ?? null,
+      custodianPublicKeyPem: cu?.publicKeyPem ?? null,
+      custodianKeyFp: cu?.keyFingerprint ?? null,
+      counselName: lu?.fullName ?? null,
+      counselPublicKeyPem: lu?.publicKeyPem ?? null,
+      counselKeyFp: lu?.keyFingerprint ?? null,
+    };
+  }
+  return {
+    async createPending(spec) {
+      const row = {
+        id: crypto.randomUUID(),
+        ...spec,
+        counselUserId: null,
+        counselSignature: null,
+        status: "PENDING_COUNSEL_SIGNOFF",
+        createdAt: Date.now(),
+        escalatedAt: null,
+      };
+      escalations.set(row.id, row);
+      return enrich(row);
+    },
+    async findById(id) {
+      return enrich(escalations.get(id));
+    },
+    async findLatestForEvidence(evidenceId) {
+      const matches = [...escalations.values()]
+        .filter((x) => x.evidenceId === evidenceId)
+        .sort((a, b) => b.createdAt - a.createdAt);
+      return enrich(matches[0]);
+    },
+    async markEscalated(id, { counselUserId, counselSignature }) {
+      const row = escalations.get(id);
+      if (!row) return null;
+      row.counselUserId = counselUserId;
+      row.counselSignature = counselSignature;
+      row.status = "ESCALATED";
+      row.escalatedAt = Date.now();
+      return enrich(row);
     },
   };
 }

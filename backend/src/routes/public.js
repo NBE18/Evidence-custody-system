@@ -103,6 +103,11 @@ export function publicRoutes({
       submittedHashMatches,
       exhibit: {
         id: target.id,
+        organizationName: target.organizationName ?? null,
+        sectorMode: target.sectorMode || "JUDICIAL_LAW_ENFORCEMENT",
+        sectorSubtype: target.sectorSubtype || "POLICE_GENDARMERIE",
+        judicialEscalated: Boolean(target.escalatedToOrgId),
+        enterpriseFrozenAt: target.enterpriseFrozenAt ?? null,
         caseNumber: target.caseNumber,
         caseCitedArticles: target.caseCitedArticles || [],
         originalFilename: target.originalFilename,

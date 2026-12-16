@@ -521,9 +521,15 @@ export function buildCourtPackageManifest({
   handovers = [],
   officerPublicKeys = {},
   generatedBy,
+  packageProfile = "JUDICIAL_COURT_PACKAGE",
+  judicialEscalation = null,
 }) {
   return {
     schemaVersion: "DECCS-COURT-PKG-2.0",
+    packageProfile,
+    sectorMode: evidence.sectorMode || "JUDICIAL_LAW_ENFORCEMENT",
+    sectorSubtype: evidence.sectorSubtype || "POLICE_GENDARMERIE",
+    organizationName: evidence.organizationName ?? null,
     generatedAtUtc: new Date().toISOString(),
     legalFramework: [
       "Cameroon Criminal Procedure Code (Law No. 2005/007)",
@@ -535,6 +541,8 @@ export function buildCourtPackageManifest({
       id: generatedBy.id,
       fullName: generatedBy.fullName,
       role: generatedBy.role,
+      canonicalRole: generatedBy.canonicalRole ?? null,
+      organizationName: generatedBy.organizationName ?? null,
       keyFingerprint: generatedBy.keyFingerprint ?? null,
     },
     evidence: {
@@ -562,6 +570,7 @@ export function buildCourtPackageManifest({
     trustedTimestamps: tsaRecords,
     merkleProof,
     latestAnchor,
+    judicialEscalation,
     officerPublicKeys,
     dualPartyHandovers: handovers.map((h) => ({
       id: h.id,
@@ -595,7 +604,277 @@ export function buildCourtPackageManifest({
 }
 
 /**
- * Streams a complete Standardized Bilingual Court Export Package (.zip) to the HTTP response.
+ * Builds the Enterprise Mode bilingual PDF:
+ *  - Part I (EN): Corporate Digital Preservation Certificate & Internal Audit Ledger
+ *  - Part II (FR): Certificat de Conservation Numérique et Registre d'Audit Interne
+ *  - Optional Part III: Judicial Escalation & Pre-Seizure Continuity Annex (EN / FR)
+ */
+export async function buildEnterprisePreservationPdf({
+  evidence,
+  logs,
+  latestAnchor,
+  verification,
+  tsaRecords = [],
+  merkleProof = null,
+  judicialEscalation = null,
+  includeEscalationAnnex = false,
+  isLawEnforcementHandover = false,
+  generatedBy,
+}) {
+  const { pngBuffer } = await generateEvidenceQr(
+    evidence,
+    latestAnchor?.entryHash ?? null
+  );
+
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true });
+    const chunks = [];
+    doc.on("data", (c) => chunks.push(c));
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", reject);
+
+    const hasLogo = fs.existsSync(LOGO_MARK_PATH);
+    const textLeft = hasLogo ? 108 : 58;
+    const sigLayer = verification?.layers?.signatures || {
+      valid: true,
+      signedEntries: 0,
+    };
+    const latestTsa = tsaRecords[0] || null;
+    const orgLabel =
+      evidence.organizationName || generatedBy.organizationName || "Enterprise Workspace";
+
+    // PART I — ENGLISH: DIGITAL PRESERVATION CERTIFICATE & INTERNAL AUDIT LEDGER
+    doc.rect(45, 38, 505, 74).fill("#111315");
+    if (hasLogo) doc.image(LOGO_MARK_PATH, 54, 48, { fit: [44, 50] });
+    doc
+      .fillColor("#ffffff")
+      .font("Helvetica-Bold")
+      .fontSize(11.8)
+      .text(
+        isLawEnforcementHandover
+          ? "LAW ENFORCEMENT HANDOVER & PRE-SEIZURE PRESERVATION DOSSIER"
+          : "CORPORATE DIGITAL PRESERVATION CERTIFICATE & AUDIT LEDGER",
+        textLeft,
+        47
+      );
+    doc
+      .font("Helvetica")
+      .fontSize(8)
+      .fillColor("#d1d5db")
+      .text(
+        `Organization: ${orgLabel} (${evidence.sectorSubtype || "ENTERPRISE"})`,
+        textLeft,
+        65
+      )
+      .text(
+        "ISO/IEC 27037 · Cameroon Law No. 2010/012 (§§52–59) · Law No. 2024/017 (Data Protection)",
+        textLeft,
+        79
+      )
+      .text(
+        `PART I (ENGLISH)  |  Exhibit ${evidence.id}  |  Certified by: ${generatedBy.fullName}`,
+        textLeft,
+        93
+      );
+
+    doc.image(pngBuffer, 452, 122, { width: 92 });
+    const badgeColor = verification.status === "INTACT" ? "#166534" : "#b91c1c";
+    doc.rect(45, 124, 396, 36).fill(badgeColor);
+    doc
+      .fillColor("#ffffff")
+      .font("Helvetica-Bold")
+      .fontSize(10)
+      .text(`CORPORATE VAULT INTEGRITY VERDICT: ${verification.status}`, 55, 131);
+    doc
+      .font("Helvetica")
+      .fontSize(8)
+      .text(verification.humanSummary || verification.summary, 55, 145, { width: 376 });
+
+    let y = 172;
+    const kv = (k, v, mono = false) => {
+      doc
+        .fillColor("#454a52")
+        .font("Helvetica-Bold")
+        .fontSize(7.8)
+        .text(k, 45, y, { width: 140 });
+      doc
+        .fillColor("#111315")
+        .font(mono ? "Courier" : "Helvetica")
+        .fontSize(mono ? 7.5 : 8.3)
+        .text(String(v ?? "—"), 188, y, { width: mono ? 360 : 255 });
+      y = Math.max(y + 12, doc.y + 3);
+    };
+
+    kv("Corporate Exhibit ID:", `${evidence.id} (${evidence.status})`);
+    kv("Internal Matter / Scope:", `${evidence.caseNumber} — ${evidence.caseTitle} [${evidence.caseScope || "ENTERPRISE"}]`);
+    kv("Preserved Artifact:", `${evidence.originalFilename} (${formatBytes(evidence.sizeBytes)})`);
+    kv("Acquiring Custodian:", `${evidence.collectedByName} on ${formatUtc(evidence.collectedAt)}`);
+    kv("Site & Acquisition Method:", `${evidence.collectionPlace} · ${evidence.collectionMethod}`);
+    kv("Asset / Seal Serial:", evidence.sealNumber || "Digital Seal Only");
+    y += 4;
+    doc.moveTo(45, y).lineTo(550, y).strokeColor("#dcdad3").stroke();
+    y += 8;
+
+    kv("Original SHA-256 Digest:", evidence.sha256, true);
+    kv("AES-256-GCM Vault SHA-256:", evidence.encryptedSha256, true);
+    kv("Latest Chain Anchor:", latestAnchor?.entryHash ?? "N/A", true);
+    if (merkleProof?.globalMerkleRoot) {
+      kv("Workspace Merkle Root:", merkleProof.globalMerkleRoot, true);
+    }
+    kv(
+      "Ed25519 Non-Repudiation:",
+      `${sigLayer.valid ? "VERIFIED" : "FAILED"} (${sigLayer.signedEntries} signed / ${logs.length} blocks)`,
+      true
+    );
+    kv(
+      "RFC 3161 UTC Timestamp:",
+      latestTsa ? `${latestTsa.stampedAtUtc} · ${latestTsa.tsaProvider}` : "N/A",
+      true
+    );
+
+    y += 6;
+    doc
+      .fillColor("#111315")
+      .font("Helvetica-Bold")
+      .fontSize(9.2)
+      .text("INTERNAL AUDIT & CUSTODY LEDGER (PRE-SEIZURE CONTINUITY)", 45, y);
+    y += 13;
+
+    for (const entry of logs) {
+      if (y > 700) {
+        doc.addPage();
+        y = 48;
+      }
+      const sigTag = entry.actorSignature
+        ? `Ed25519:${entry.actorPublicKeyFp?.slice(0, 10) || "OK"}`
+        : "Unsigned";
+      doc
+        .fillColor("#111315")
+        .font("Helvetica-Bold")
+        .fontSize(7.6)
+        .text(
+          `#${entry.id} [${entry.action}] · ${entry.userName} · ${formatUtc(entry.timestampMs)} · ${sigTag}`,
+          45,
+          y,
+          { width: 505 }
+        );
+      y = doc.y + 1;
+      doc
+        .fillColor("#454a52")
+        .font("Courier")
+        .fontSize(6.9)
+        .text(`EntryHash: ${entry.entryHash.slice(0, 34)}...`, 52, y, { width: 498 });
+      y = doc.y + 4;
+    }
+
+    // PART II — FRANÇAIS: CERTIFICAT DE CONSERVATION NUMÉRIQUE
+    doc.addPage();
+    doc.rect(45, 38, 505, 74).fill("#111315");
+    if (hasLogo) doc.image(LOGO_MARK_PATH, 54, 48, { fit: [44, 50] });
+    doc
+      .fillColor("#ffffff")
+      .font("Helvetica-Bold")
+      .fontSize(11.5)
+      .text(
+        isLawEnforcementHandover
+          ? "DOSSIER DE REMISE AUX AUTORITÉS JUDICIAIRES (PRÉ-SAISIE)"
+          : "CERTIFICAT DE CONSERVATION NUMÉRIQUE ET REGISTRE D'AUDIT",
+        textLeft,
+        47
+      );
+    doc
+      .font("Helvetica")
+      .fontSize(8)
+      .fillColor("#d1d5db")
+      .text(`Organisation : ${orgLabel}`, textLeft, 65)
+      .text(
+        "Norme ISO/IEC 27037 · Loi N° 2010/012 (Art. 52–59) · Loi N° 2024/017 (Données Personnelles)",
+        textLeft,
+        79
+      )
+      .text(
+        `PARTIE II (FRANÇAIS)  |  Pièce ${evidence.id}  |  Certifié par : ${generatedBy.fullName}`,
+        textLeft,
+        93
+      );
+
+    y = 132;
+    doc
+      .fillColor("#111315")
+      .font("Helvetica")
+      .fontSize(8.5)
+      .text(
+        `Le présent Certificat de Conservation Numérique atteste que la pièce électronique ${evidence.id} (« ${evidence.originalFilename} », empreinte SHA-256 : ${evidence.sha256}) a été collectée à la source par ${evidence.collectedByName} le ${formatUtc(evidence.collectedAt)}, chiffrée au repos en AES-256-GCM et protégée par une chaîne cryptographique inaltérable signée Ed25519 au sein de ${orgLabel}, conformément à la norme ISO/IEC 27037 et aux exigences de recevabilité de la Loi camerounaise N° 2010/012.`,
+        45,
+        y,
+        { width: 505 }
+      );
+    y = doc.y + 14;
+
+    // OPTIONAL PART III — JUDICIAL ESCALATION & PRE-SEIZURE CONTINUITY ANNEX
+    if (includeEscalationAnnex || isLawEnforcementHandover || judicialEscalation) {
+      doc.rect(45, y, 505, 165).strokeColor("#111315").lineWidth(0.9).stroke();
+      doc
+        .fillColor("#111315")
+        .font("Helvetica-Bold")
+        .fontSize(9.2)
+        .text(
+          "ANNEX III — JUDICIAL ESCALATION & LAW ENFORCEMENT HANDOVER / ANNEXE DE SAISINE JUDICIAIRE",
+          54,
+          y + 10
+        );
+      const esc = judicialEscalation;
+      doc
+        .font("Helvetica")
+        .fontSize(8)
+        .text(
+          esc
+            ? `Escalation Status: ${esc.status}  |  Requisition / Referral Ref: ${esc.requisitionRef}\nOriginating Enterprise: ${esc.fromOrgName || orgLabel}\nReceiving Judicial Body: ${esc.targetOrgName || "Cameroon Judicial Cybercrime Division"}\nFrozen Pre-Seizure Anchor Hash: ${esc.enterpriseFreezeHash}\nEnterprise Custodian Sign-Off (Ed25519): ${esc.custodianName || "Signed"} (${esc.custodianSignature ? "VERIFIED" : "PENDING"})\nGeneral Counsel Countersignature (Ed25519): ${esc.counselName || "Pending"} (${esc.counselSignature ? "VERIFIED" : "PENDING"})\nSummary: ${esc.summaryNotes}`
+            : `Pre-Seizure Readiness Annex: Corporate custody chain (${logs.length} Ed25519-signed blocks) verified intact up to anchor ${latestAnchor?.entryHash || "N/A"} for civil litigation or criminal referral under Cameroon 2005 CPC & Law No. 2010/012.`,
+          54,
+          y + 28,
+          { width: 486 }
+        );
+      doc
+        .text("Enterprise Custodian / Dépositaire IT: ___________________", 54, y + 138)
+        .text("General Counsel / OPJ Réceptionnaire: ___________________", 295, y + 138);
+    } else {
+      doc.rect(45, y, 505, 76).strokeColor("#111315").lineWidth(0.8).stroke();
+      doc
+        .font("Helvetica-Bold")
+        .fontSize(8.5)
+        .text("CORPORATE COMPLIANCE & AUDIT ATTESTATION / ATTESTATION DE CONFORMITÉ", 54, y + 10);
+      doc
+        .font("Helvetica")
+        .fontSize(8)
+        .text("IT Custodian / Dépositaire : _______________________", 54, y + 46)
+        .text("General Counsel / Conformité : _______________________", 295, y + 46);
+    }
+
+    const range = doc.bufferedPageRange();
+    for (let i = 0; i < range.count; i++) {
+      doc.switchToPage(i);
+      doc
+        .fillColor("#6b7280")
+        .font("Helvetica")
+        .fontSize(7.5)
+        .text(
+          `DECCS Cameroon · ${
+            isLawEnforcementHandover
+              ? "Law Enforcement Handover Dossier"
+              : "Corporate Digital Preservation Package"
+          } (${evidence.id}) · Page ${i + 1} / ${range.count}`,
+          45,
+          792,
+          { align: "center", width: 505 }
+        );
+    }
+    doc.end();
+  });
+}
+
+/**
+ * Streams a complete Standardized Bilingual Export Package (.zip) to the HTTP response.
  */
 export function streamCourtPackageZip({
   res,
@@ -603,20 +882,21 @@ export function streamCourtPackageZip({
   decryptedStream,
   manifest,
   bilingualPdfBuffer,
+  zipFilename = null,
+  pdfEntryName = null,
 }) {
   return new Promise((resolve, reject) => {
     const archive = new ZipArchive({ zlib: { level: 9 } });
     const exhibitFilename = safeFileName(evidence.originalFilename);
+    const outZipName = zipFilename || `CourtPackage_${evidence.id}.zip`;
+    const outPdfName = pdfEntryName || `Bilingual_Court_Report_${evidence.id}.pdf`;
 
     archive.on("error", (err) => reject(err));
     res.on("close", () => resolve());
     res.on("finish", () => resolve());
 
     res.setHeader("Content-Type", "application/zip");
-    res.setHeader(
-      "Content-Disposition",
-      `attachment; filename="CourtPackage_${evidence.id}.zip"`
-    );
+    res.setHeader("Content-Disposition", `attachment; filename="${outZipName}"`);
     res.setHeader("X-Evidence-SHA256", evidence.sha256);
 
     archive.pipe(res);
@@ -624,18 +904,17 @@ export function streamCourtPackageZip({
     // 1. Raw decrypted exhibit file
     archive.append(decryptedStream, { name: `exhibit/${exhibitFilename}` });
 
-    // 2. Machine-readable manifest.json (hashes, chain, Ed25519 keys & signatures, RFC 3161 TSA)
+    // 2. Machine-readable manifest.json
     archive.append(JSON.stringify(manifest, null, 2), { name: "manifest.json" });
 
-    // 3. Bilingual Court Report PDF (EN Common Law Affidavit + FR Civil Law Procès-Verbal)
-    archive.append(bilingualPdfBuffer, {
-      name: `Bilingual_Court_Report_${evidence.id}.pdf`,
-    });
+    // 3. Bilingual Report / Preservation Certificate PDF
+    archive.append(bilingualPdfBuffer, { name: outPdfName });
 
     // 4. Independent offline verification guide (EN / FR)
     const readme = [
       "======================================================================",
-      `DECCS CAMEROON — COURTROOM EXPORT PACKAGE (${evidence.id})`,
+      `DECCS CAMEROON — EVIDENTIARY EXPORT PACKAGE (${evidence.id})`,
+      `PROFILE: ${manifest.packageProfile || "JUDICIAL_COURT_PACKAGE"}`,
       "======================================================================",
       "",
       "[ENGLISH — INDEPENDENT VERIFICATION]",
@@ -644,7 +923,7 @@ export function streamCourtPackageZip({
       `2. Confirm it matches manifest.json -> evidence.sha256:`,
       `   ${evidence.sha256}`,
       "3. Verify each custodyChain[].actorSignature against officerPublicKeys[userId].publicKeyPem (Ed25519).",
-      "4. Review Bilingual_Court_Report PDF (Part I: Common Law Affidavit).",
+      `4. Review ${outPdfName}.`,
       "",
       "[FRANÇAIS — VÉRIFICATION INDÉPENDANTE]",
       `1. Calculez l'empreinte SHA-256 de exhibit/${exhibitFilename} :`,
@@ -652,7 +931,7 @@ export function streamCourtPackageZip({
       `2. Vérifiez qu'elle correspond à manifest.json -> evidence.sha256 :`,
       `   ${evidence.sha256}`,
       "3. Vérifiez chaque signature Ed25519 à l'aide des clés publiques dans officerPublicKeys.",
-      "4. Consultez le rapport PDF bilingue (Partie II : Annexe au Procès-Verbal).",
+      `4. Consultez ${outPdfName}.`,
       "",
     ].join("\n");
     archive.append(readme, { name: "README_VERIFICATION.txt" });

@@ -42,7 +42,11 @@ export function handoverRoutes({
     }
     const userId =
       req.user.role === "ADMIN" || req.user.role === "AUDITOR" ? null : req.user.id;
-    const handovers = await handoverRepo.list({ userId, status });
+    const handovers = await handoverRepo.list({
+      userId,
+      status,
+      organizationId: req.user.organizationId,
+    });
     res.json({ handovers });
   });
 
@@ -52,10 +56,18 @@ export function handoverRoutes({
     requireRole("ADMIN", "INVESTIGATOR", "ANALYST"),
     async (req, res) => {
       const evidenceId = requireString(req.body, "evidenceId", { max: 40 });
-      const evidence = await evidenceRepo.findById(evidenceId);
+      const evidence = await evidenceRepo.findById(evidenceId, {
+        organizationId: req.user.organizationId,
+      });
       if (!evidence) throw new HttpError(404, "Evidence not found");
       if (evidence.status === "DISPOSED") {
         throw new HttpError(410, "Cannot initiate handover for a lawfully disposed exhibit");
+      }
+      if (evidence.enterpriseFrozenAt && evidence.organizationId === req.user.organizationId) {
+        throw new HttpError(
+          409,
+          "Enterprise custody timeline is frozen following formal Judicial Escalation"
+        );
       }
 
       if (req.user.role !== "ADMIN" && evidence.currentHolder !== req.user.id) {
@@ -79,7 +91,11 @@ export function handoverRoutes({
       }
 
       const recipient = await userRepo.findById(toUserId);
-      if (!recipient || !recipient.isActive) {
+      if (
+        !recipient ||
+        !recipient.isActive ||
+        recipient.organizationId !== req.user.organizationId
+      ) {
         throw new HttpError(404, "Recipient officer not found or inactive");
       }
       if (recipient.role === "AUDITOR") {
@@ -112,6 +128,7 @@ export function handoverRoutes({
       );
 
       const handover = await handoverRepo.create({
+        organizationId: req.user.organizationId,
         evidenceId: evidence.id,
         fromUserId: req.user.id,
         toUserId: recipient.id,
@@ -131,7 +148,9 @@ export function handoverRoutes({
     requireRole("ADMIN", "INVESTIGATOR", "ANALYST"),
     async (req, res) => {
       if (!isUuid(req.params.id)) throw new HttpError(404, "Handover not found");
-      const handover = await handoverRepo.findById(req.params.id);
+      const handover = await handoverRepo.findById(req.params.id, {
+        organizationId: req.user.organizationId,
+      });
       if (!handover) throw new HttpError(404, "Handover not found");
       if (handover.status !== "PENDING") {
         throw new HttpError(400, `Handover is already ${handover.status}`);
@@ -236,7 +255,9 @@ export function handoverRoutes({
     requireRole("ADMIN", "INVESTIGATOR", "ANALYST"),
     async (req, res) => {
       if (!isUuid(req.params.id)) throw new HttpError(404, "Handover not found");
-      const handover = await handoverRepo.findById(req.params.id);
+      const handover = await handoverRepo.findById(req.params.id, {
+        organizationId: req.user.organizationId,
+      });
       if (!handover) throw new HttpError(404, "Handover not found");
       if (handover.status !== "PENDING") {
         throw new HttpError(400, `Handover is already ${handover.status}`);
