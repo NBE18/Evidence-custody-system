@@ -65,6 +65,12 @@ CREATE TABLE users (
     key_fingerprint CHAR(64),
     accreditation_ref        TEXT,      -- OPJ qualification / court expert appointment reference
     accreditation_expires_at BIGINT,    -- Unix ms; forensic examiner validation expiry
+    x509_cert_pem            TEXT,      -- ANTIC-compatible X.509 v3 Leaf Certificate (PEM)
+    x509_serial              TEXT,      -- Hex serial number bound to officer X.509 cert
+    x509_issued_at           BIGINT,
+    x509_expires_at          BIGINT,
+    x509_revoked_at          BIGINT,
+    x509_revocation_reason   TEXT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -351,6 +357,25 @@ CREATE TABLE judicial_escalations (
 CREATE INDEX idx_judicial_escalations_ev ON judicial_escalations (evidence_id, created_at DESC);
 
 -- ---------------------------------------------------------------
+-- Append-only ANTIC-Compatible PKI Certificate Revocation List (CRL)
+-- ---------------------------------------------------------------
+CREATE TABLE pki_revocations (
+    id              BIGSERIAL PRIMARY KEY,
+    organization_id UUID        NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001'::uuid REFERENCES organizations(id),
+    serial_number   TEXT        NOT NULL UNIQUE,
+    user_id         UUID        REFERENCES users(id),
+    revoked_by      UUID        REFERENCES users(id),
+    reason          TEXT        NOT NULL,
+    revoked_at      BIGINT      NOT NULL
+);
+
+CREATE INDEX idx_pki_revocations_org ON pki_revocations (organization_id, revoked_at DESC);
+
+CREATE TRIGGER pki_revocations_no_update
+    BEFORE UPDATE OR DELETE ON pki_revocations
+    FOR EACH ROW EXECUTE FUNCTION block_log_changes();
+
+-- ---------------------------------------------------------------
 -- Application database user: may read and insert, never edit/delete
 -- append-only audit tables.
 -- ---------------------------------------------------------------
@@ -363,6 +388,6 @@ END
 $$;
 
 GRANT SELECT, INSERT, UPDATE ON organizations, users, cases, evidence, custody_handovers, security_alerts, security_incidents, judicial_escalations TO custody_app;
-GRANT SELECT, INSERT ON custody_log, chain_anchors, trusted_timestamps, access_audit_log, incident_events TO custody_app;
-REVOKE UPDATE, DELETE, TRUNCATE ON custody_log, chain_anchors, trusted_timestamps, access_audit_log, incident_events FROM custody_app;
+GRANT SELECT, INSERT ON custody_log, chain_anchors, trusted_timestamps, access_audit_log, incident_events, pki_revocations TO custody_app;
+REVOKE UPDATE, DELETE, TRUNCATE ON custody_log, chain_anchors, trusted_timestamps, access_audit_log, incident_events, pki_revocations FROM custody_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO custody_app;

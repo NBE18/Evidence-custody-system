@@ -267,6 +267,30 @@ export const api = {
   updateUser: (id, payload) =>
     request(`/api/users/${id}`, { method: "PATCH", body: payload }),
 
+  // ANTIC-Compatible X.509 PKI & Certificate Revocation List (CRL)
+  getPkiStatus: () => request("/api/pki/status"),
+  getPkiCrl: () => request("/api/pki/crl"),
+  downloadPkiCaBundle: () =>
+    downloadAuthenticatedBlob(
+      "/api/pki/ca-bundle.pem",
+      "ANTIC_DECCS_CA_Bundle.pem"
+    ),
+  issueOfficerCertificate: (userId, validityDays = 365) =>
+    request(`/api/pki/issue/${encodeURIComponent(userId)}`, {
+      method: "POST",
+      body: { validityDays },
+    }),
+  revokeOfficerCertificate: (userId, reason = "KEY_COMPROMISE") =>
+    request(`/api/pki/revoke/${encodeURIComponent(userId)}`, {
+      method: "POST",
+      body: { reason },
+    }),
+  verifyPkiCertificate: (certPem) =>
+    request("/api/pki/verify-cert", {
+      method: "POST",
+      body: { certPem },
+    }),
+
   // CISA / Cameroon-Law Governance, Continuous Detection & Incident Response
   getSecurityEntities: () => request("/api/security/entities"),
   runSecuritySweep: () => request("/api/security/sweep", { method: "POST" }),

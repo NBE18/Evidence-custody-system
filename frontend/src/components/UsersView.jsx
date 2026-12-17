@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Plus } from "lucide-react";
+import { Plus, Award, ShieldOff, Copy, Check } from "lucide-react";
+import { api } from "../api.js";
 import { formatRoleLabel } from "../i18n.js";
 
 const ROLES = ["ADMIN", "INVESTIGATOR", "ANALYST", "AUDITOR"];
@@ -12,6 +13,7 @@ export function UsersView({
   users,
   onCreateUser,
   onUpdateUser,
+  onRefreshUsers,
 }) {
   const [showCreate, setShowCreate] = useState(false);
   const [fullName, setFullName] = useState("");
@@ -20,8 +22,53 @@ export function UsersView({
   const [role, setRole] = useState("INVESTIGATOR");
   const [accreditationRef, setAccreditationRef] = useState("");
   const [accreditationDate, setAccreditationDate] = useState("");
+  const [pkiBusyId, setPkiBusyId] = useState("");
+  const [pkiNotice, setPkiNotice] = useState("");
+  const [pkiError, setPkiError] = useState("");
+  const [copiedId, setCopiedId] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+
+  async function handleIssueCert(u) {
+    setPkiBusyId(u.id);
+    setPkiError("");
+    setPkiNotice("");
+    try {
+      const res = await api.issueOfficerCertificate(u.id, 365);
+      setPkiNotice(
+        `Issued ANTIC-compatible X.509 v3 certificate (Serial ${res.certificate.serialNumber}) for ${u.fullName}.`
+      );
+      if (onRefreshUsers) await onRefreshUsers();
+    } catch (err) {
+      setPkiError(err.message);
+    } finally {
+      setPkiBusyId("");
+    }
+  }
+
+  async function handleRevokeCert(u) {
+    setPkiBusyId(u.id);
+    setPkiError("");
+    setPkiNotice("");
+    try {
+      await api.revokeOfficerCertificate(u.id, "KEY_COMPROMISE");
+      setPkiNotice(
+        `Revoked X.509 certificate (${u.x509Serial}) for ${u.fullName} and published serial to CRL. Signing actions are now blocked.`
+      );
+      if (onRefreshUsers) await onRefreshUsers();
+    } catch (err) {
+      setPkiError(err.message);
+    } finally {
+      setPkiBusyId("");
+    }
+  }
+
+  function handleCopyPem(u) {
+    if (!u.x509CertPem) return;
+    navigator.clipboard?.writeText(u.x509CertPem);
+    setCopiedId(u.id);
+    setTimeout(() => setCopiedId(""), 1500);
+  }
 
   async function handleCreate(e) {
     e.preventDefault();
@@ -66,6 +113,9 @@ export function UsersView({
         </button>
       </div>
 
+      {pkiError && <div className="error-inline" style={{ margin: "12px 16px 0" }}>{pkiError}</div>}
+      {pkiNotice && <div className="status-strip ok" style={{ margin: "12px 16px 0" }}>{pkiNotice}</div>}
+
       <div className="table-wrap">
         <table>
           <thead>
@@ -74,7 +124,7 @@ export function UsersView({
               <th>Email</th>
               <th>Sector Role</th>
               <th>{sectorTerms?.accreditationCol || "OPJ / Forensic Accreditation"}</th>
-              <th>Ed25519 Key Fingerprint</th>
+              <th>ANTIC X.509 Certificate</th>
               <th>Status</th>
               <th>Controls</th>
             </tr>
@@ -129,17 +179,38 @@ export function UsersView({
                       </span>
                     )}
                   </td>
-                  <td
-                    className="mono"
-                    style={{ fontSize: 11.5, color: "var(--ink-muted)" }}
-                    title={
-                      u.keyFingerprint ||
-                      "Ed25519 key pair provisioned automatically on first custody action"
-                    }
-                  >
-                    {u.keyFingerprint
-                      ? `${u.keyFingerprint.slice(0, 16)}…`
-                      : "Pending first sign"}
+                  <td>
+                    {u.x509RevokedAt ? (
+                      <div>
+                        <span className="tag tag-breach">X.509 REVOKED</span>
+                        <div className="mono" style={{ fontSize: 10.5, marginTop: 2 }}>
+                          {u.x509Serial?.slice(0, 12)}… · {u.x509RevocationReason || "CRL"}
+                        </div>
+                      </div>
+                    ) : u.x509CertPem ? (
+                      <div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          <span className="tag tag-ok">X.509 VALID</span>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ height: 20, padding: "0 5px", fontSize: 10.5 }}
+                            title="Copy officer X.509 PEM certificate for chain/CRL verification"
+                            onClick={() => handleCopyPem(u)}
+                          >
+                            {copiedId === u.id ? <Check size={10} /> : <Copy size={10} />}
+                            {copiedId === u.id ? "Copied" : "PEM"}
+                          </button>
+                        </div>
+                        <div className="mono" style={{ fontSize: 10.5, color: "var(--ink-muted)", marginTop: 2 }}>
+                          SN: {u.x509Serial?.slice(0, 14)}…
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                        Not issued
+                      </span>
+                    )}
                   </td>
                   <td>
                     <span className={`tag ${u.isActive ? "tag-ok" : "tag-breach"}`}>
@@ -177,6 +248,26 @@ export function UsersView({
                           onClick={() => renewOneYear(u)}
                         >
                           {isExpired ? "Renew OPJ" : "Certify +1yr"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={pkiBusyId === u.id}
+                        title="Issue or renew ANTIC-compatible X.509 v3 certificate"
+                        onClick={() => handleIssueCert(u)}
+                      >
+                        <Award size={12} /> {u.x509CertPem ? "Renew X.509" : "Issue X.509"}
+                      </button>
+                      {u.x509CertPem && !u.x509RevokedAt && !isSelf && (
+                        <button
+                          type="button"
+                          className="btn btn-danger-outline btn-sm"
+                          disabled={pkiBusyId === u.id}
+                          title="Revoke officer X.509 certificate and publish serial to CRL"
+                          onClick={() => handleRevokeCert(u)}
+                        >
+                          <ShieldOff size={12} /> Revoke
                         </button>
                       )}
                     </div>

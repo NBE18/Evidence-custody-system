@@ -483,6 +483,10 @@ export function App() {
               users={usersList}
               onCreateUser={handleCreateUser}
               onUpdateUser={handleUpdateUser}
+              onRefreshUsers={async () => {
+                const res = await api.listUsers();
+                setUsersList(res.users);
+              }}
             />
           )}
         </main>

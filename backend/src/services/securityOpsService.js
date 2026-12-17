@@ -99,6 +99,26 @@ export const CAMEROON_CISA_LEGAL_MATRIX = [
  * (Null accreditationExpiresAt means active/unexpired by default.)
  */
 export function assertOfficerAccredited(user, now = Date.now()) {
+  if (user?.x509RevokedAt) {
+    throw new HttpError(
+      403,
+      `Forensic signing blocked: X.509 certificate (${
+        user.x509Serial || "PKI"
+      }) was REVOKED (${user.x509RevocationReason || "CRL"}) under Cameroon Law No. 2010/012. Re-issuance by Admin required.`
+    );
+  }
+  if (
+    user?.x509ExpiresAt &&
+    Number(user.x509ExpiresAt) > 0 &&
+    Number(user.x509ExpiresAt) < now
+  ) {
+    throw new HttpError(
+      403,
+      `Forensic signing blocked: X.509 certificate (${
+        user.x509Serial || "PKI"
+      }) expired on ${new Date(Number(user.x509ExpiresAt)).toISOString().slice(0, 10)}. Renewal required under Cameroon Law No. 2010/012.`
+    );
+  }
   if (
     user?.accreditationExpiresAt &&
     Number(user.accreditationExpiresAt) > 0 &&

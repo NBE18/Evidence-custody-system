@@ -6,6 +6,8 @@ import {
   Plus,
   CheckCircle2,
   ArrowUpRight,
+  Award,
+  Download,
 } from "lucide-react";
 import { api } from "../api.js";
 
@@ -36,10 +38,15 @@ export function SecurityOpsView({
   const isEnterprise = Boolean(
     sectorTerms?.isEnterprise || user?.sectorMode === "ENTERPRISE_PRIVATE"
   );
-  const [subTab, setSubTab] = useState("alerts"); // "alerts" | "incidents" | "compliance" | "entities"
+  const [subTab, setSubTab] = useState("alerts"); // "alerts" | "incidents" | "compliance" | "entities" | "pki"
   const [alerts, setAlerts] = useState([]);
   const [incidents, setIncidents] = useState([]);
   const [report, setReport] = useState(null);
+  const [pkiStatus, setPkiStatus] = useState(null);
+  const [pkiCrl, setPkiCrl] = useState(null);
+  const [verifyPem, setVerifyPem] = useState("");
+  const [verifyResult, setVerifyResult] = useState(null);
+  const [verifyingCert, setVerifyingCert] = useState(false);
   const [selectedIncident, setSelectedIncident] = useState(null);
   const [loading, setLoading] = useState(false);
   const [sweeping, setSweeping] = useState(false);
@@ -65,14 +72,18 @@ export function SecurityOpsView({
     setLoading(true);
     setError("");
     try {
-      const [alertsRes, incRes, compRes] = await Promise.all([
+      const [alertsRes, incRes, compRes, pkiStatRes, pkiCrlRes] = await Promise.all([
         api.listSecurityAlerts(),
         api.listSecurityIncidents(),
         api.getComplianceReport(),
+        api.getPkiStatus().catch(() => null),
+        api.getPkiCrl().catch(() => null),
       ]);
       setAlerts(alertsRes.alerts || []);
       setIncidents(incRes.incidents || []);
       setReport(compRes);
+      if (pkiStatRes) setPkiStatus(pkiStatRes);
+      if (pkiCrlRes?.crl) setPkiCrl(pkiCrlRes.crl);
       if (onAlertsChanged) {
         const openCount = (alertsRes.alerts || []).filter(
           (a) => a.status === "OPEN" || a.status === "ACKNOWLEDGED"
@@ -193,6 +204,21 @@ export function SecurityOpsView({
     }
   }
 
+  async function handleVerifyCert(e) {
+    e.preventDefault();
+    setVerifyingCert(true);
+    setError("");
+    setVerifyResult(null);
+    try {
+      const res = await api.verifyPkiCertificate(verifyPem);
+      setVerifyResult(res.verification);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setVerifyingCert(false);
+    }
+  }
+
   const openAlerts = alerts.filter(
     (a) => a.status === "OPEN" || a.status === "ACKNOWLEDGED"
   );
@@ -269,6 +295,13 @@ export function SecurityOpsView({
             onClick={() => setSubTab("entities")}
           >
             Cameroon Legal &amp; Entity Catalog
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${subTab === "pki" ? "btn-primary" : "btn-secondary"}`}
+            onClick={() => setSubTab("pki")}
+          >
+            <Award size={12} /> ANTIC PKI &amp; CRL ({pkiCrl?.revokedCount ?? 0})
           </button>
         </div>
 
@@ -924,6 +957,156 @@ export function SecurityOpsView({
                       <td style={{ fontSize: 12.5 }}>{row.cameroonLaw}</td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: ANTIC-COMPATIBLE X.509 PKI TRUST CHAIN & CRL */}
+      {subTab === "pki" && (
+        <div>
+          <div className="panel" style={{ marginBottom: 20 }}>
+            <div className="panel-header">
+              <div>
+                <h2>ANTIC-Compatible X.509 v3 Trust Hierarchy (Cameroon Law No. 2010/012)</h2>
+                <div className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)", marginTop: 2 }}>
+                  Mode: {pkiStatus?.mode || "SANDBOX_ANTIC_COMPATIBLE_CA"} · Active Officer Certs:{" "}
+                  {pkiStatus?.activeCount ?? 0} · Revoked (CRL): {pkiStatus?.revokedCount ?? 0}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => api.downloadPkiCaBundle().catch((e) => setError(e.message))}
+              >
+                <Download size={13} /> Download CA Bundle (.pem)
+              </button>
+            </div>
+            {pkiStatus && (
+              <div className="panel-body">
+                <div className="meta-table" style={{ marginBottom: 0 }}>
+                  <div className="meta-cell">
+                    <span>Root Trust Anchor (CA)</span>
+                    <strong>{pkiStatus.rootCa?.subject?.replace(/\n/g, " · ")}</strong>
+                    <div className="mono" style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 3 }}>
+                      SHA-256: {pkiStatus.rootCa?.fingerprint256}
+                    </div>
+                  </div>
+                  <div className="meta-cell">
+                    <span>Issuing Authority (Sub-CA)</span>
+                    <strong>{pkiStatus.issuingCa?.subject?.replace(/\n/g, " · ")}</strong>
+                    <div className="mono" style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 3 }}>
+                      SHA-256: {pkiStatus.issuingCa?.fingerprint256}
+                    </div>
+                  </div>
+                  <div className="meta-cell">
+                    <span>RFC 3161 TSA Endpoint</span>
+                    <strong className="mono">{pkiStatus.tsaEndpoint}</strong>
+                  </div>
+                  <div className="meta-cell">
+                    <span>Production ANTIC Cutover</span>
+                    <strong>
+                      Set <code>ANTIC_CA_BUNDLE_PATH</code> &amp; <code>TSA_URL</code> in{" "}
+                      <code>backend/.env</code>
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="panel" style={{ marginBottom: 20 }}>
+            <div className="panel-header">
+              <h2>Verify Officer X.509 Certificate Against CA Chain &amp; Live CRL</h2>
+            </div>
+            <div className="panel-body">
+              <form onSubmit={handleVerifyCert}>
+                <div className="field">
+                  <label>Paste X.509 Certificate PEM (copy any officer PEM from Users tab)</label>
+                  <textarea
+                    rows={4}
+                    className="mono"
+                    required
+                    value={verifyPem}
+                    onChange={(e) => setVerifyPem(e.target.value)}
+                    placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
+                  />
+                </div>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={verifyingCert}>
+                  {verifyingCert ? "Verifying chain & CRL..." : "Verify X.509 Chain & CRL"}
+                </button>
+              </form>
+
+              {verifyResult && (
+                <div
+                  className={`status-strip ${verifyResult.valid ? "ok" : "breach"}`}
+                  style={{ marginTop: 14, marginBottom: 0 }}
+                >
+                  <div>
+                    <strong>
+                      {verifyResult.valid
+                        ? "X.509 VALID — Chains to ANTIC CA & Not Revoked"
+                        : "X.509 REJECTED"}
+                    </strong>
+                    <div style={{ fontSize: 12, marginTop: 2 }}>{verifyResult.reason}</div>
+                    {verifyResult.serialNumber && (
+                      <div className="mono" style={{ fontSize: 11, marginTop: 4 }}>
+                        Serial: {verifyResult.serialNumber} · Valid To: {verifyResult.validTo}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="panel">
+            <div className="panel-header">
+              <h2>Signed Certificate Revocation List (CRL) — {pkiCrl?.revokedCount ?? 0} Entries</h2>
+              {pkiCrl?.crlSha256 && (
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+                  CRL SHA-256: {pkiCrl.crlSha256.slice(0, 18)}…
+                </span>
+              )}
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Certificate Serial</th>
+                    <th>Officer / Custodian</th>
+                    <th>Revocation Reason</th>
+                    <th>Revoked At</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {!pkiCrl?.entries?.length ? (
+                    <tr>
+                      <td
+                        colSpan={4}
+                        style={{ textAlign: "center", padding: 28, color: "var(--ink-muted)" }}
+                      >
+                        No revoked certificates on this workspace&apos;s CRL.
+                      </td>
+                    </tr>
+                  ) : (
+                    pkiCrl.entries.map((entry) => (
+                      <tr key={entry.serialNumber}>
+                        <td className="mono" style={{ fontWeight: 600 }}>
+                          {entry.serialNumber}
+                        </td>
+                        <td>
+                          {entry.userName || "—"} ({entry.userEmail || "—"})
+                        </td>
+                        <td>
+                          <span className="tag tag-breach">{entry.reason}</span>
+                        </td>
+                        <td className="mono">{formatShortTs(entry.revokedAt)}</td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>

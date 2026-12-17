@@ -149,6 +149,10 @@ export function evidenceRoutes({
           organizationName: u.organizationName ?? null,
           keyFingerprint: u.keyFingerprint ?? null,
           publicKeyPem: u.publicKeyPem ?? null,
+          x509Serial: u.x509Serial ?? null,
+          x509ExpiresAt: u.x509ExpiresAt ?? null,
+          x509RevokedAt: u.x509RevokedAt ?? null,
+          x509CertPem: u.x509CertPem ?? null,
         };
       }
     }

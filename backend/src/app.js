@@ -26,6 +26,8 @@ import { analysisRoutes } from "./routes/analysis.js";
 import { forensicsRoutes } from "./routes/forensics.js";
 import { securityOpsRoutes } from "./routes/securityOps.js";
 import { organizationRoutes } from "./routes/organizations.js";
+import { pkiRoutes } from "./routes/pki.js";
+import { createPkiService } from "./services/pkiService.js";
 
 /**
  * Builds the Express app. Repositories are passed in, so tests can use
@@ -41,6 +43,8 @@ export function createApp({
   tsaRepo = null,
   accessAuditRepo = null,
   securityOpsRepo = null,
+  pkiRepo = null,
+  pkiService = null,
   adminPool = null,
   storageDir = null,
   fileEncryptionKey = null,
@@ -86,6 +90,17 @@ export function createApp({
       googleClientId,
       allowGoogleSandbox,
       verifyGoogleToken,
+    })
+  );
+  const activePkiService = pkiService || createPkiService({ storageDir });
+  app.use(
+    "/api/pki",
+    pkiRoutes({
+      pkiService: activePkiService,
+      pkiRepo,
+      userRepo,
+      fileEncryptionKey,
+      authenticate: auth,
     })
   );
   app.use("/api/users", userRoutes({ userRepo, authenticate: auth }));

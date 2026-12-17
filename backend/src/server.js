@@ -10,6 +10,8 @@ import { createEscalationRepo } from "./repositories/escalationRepo.js";
 import { createTsaRepo } from "./repositories/tsaRepo.js";
 import { createAccessAuditRepo } from "./repositories/accessAuditRepo.js";
 import { createSecurityOpsRepo } from "./repositories/securityOpsRepo.js";
+import { createPkiRepo } from "./repositories/pkiRepo.js";
+import { createPkiService } from "./services/pkiService.js";
 import {
   DEFAULT_ENTERPRISE_ORG_ID,
   DEFAULT_JUDICIAL_ORG_ID,
@@ -25,6 +27,8 @@ const adminPool = config.databaseUrl.startsWith("pglite://")
   : pool;
 
 const userRepo = createUserRepo(pool, { masterKey: config.fileEncryptionKey });
+const pkiRepo = createPkiRepo(pool);
+const pkiService = createPkiService({ storageDir: config.storageDir });
 
 // In non-production / sandbox environments, ensure both Judicial & Enterprise demo
 // accounts exist so the Login Demo Switcher works immediately without manual seeding.
@@ -41,10 +45,29 @@ if (process.env.NODE_ENV !== "production" && process.env.DISABLE_DEMO_AUTO_SEED 
   ];
   let cachedHash = null;
   for (const acct of demoUsers) {
-    const existing = await userRepo.findByEmailWithPassword(acct.email);
+    let existing = await userRepo.findByEmailWithPassword(acct.email);
     if (!existing) {
       if (!cachedHash) cachedHash = await bcrypt.hash("CyberDefense2026!", 10);
-      await userRepo.create({ ...acct, passwordHash: cachedHash });
+      existing = await userRepo.create({ ...acct, passwordHash: cachedHash });
+    }
+    if (existing && !existing.x509CertPem && !existing.x509RevokedAt) {
+      const kp = await userRepo.ensureOfficerKeyPair(existing.id, config.fileEncryptionKey);
+      if (kp?.publicKeyPem) {
+        const issued = pkiService.issueOfficerCertificate({
+          fullName: existing.fullName,
+          email: existing.email,
+          role: existing.roleLabels?.en || existing.role,
+          organizationName:
+            existing.organizationName || "Cameroon Judicial Cybercrime Division",
+          publicKeyPem: kp.publicKeyPem,
+        });
+        await userRepo.setCertificate(existing.id, {
+          certPem: issued.certPem,
+          serialNumber: issued.serialNumber,
+          issuedAt: issued.issuedAt,
+          expiresAt: issued.expiresAt,
+        });
+      }
     }
   }
 }
@@ -59,6 +82,8 @@ const app = createApp({
   tsaRepo: createTsaRepo(pool),
   accessAuditRepo: createAccessAuditRepo(pool),
   securityOpsRepo: createSecurityOpsRepo(pool),
+  pkiRepo,
+  pkiService,
   adminPool,
   storageDir: config.storageDir,
   fileEncryptionKey: config.fileEncryptionKey,
